@@ -3,6 +3,8 @@
 //! `{:zinc_plus, id, result}` addressed to the caller.
 
 mod config;
+#[cfg(test)]
+mod measure;
 mod runtime;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

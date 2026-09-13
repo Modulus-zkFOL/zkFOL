@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod measure;
 mod config;
+mod statement;
 mod runtime;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

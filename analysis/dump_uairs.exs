@@ -9,11 +9,17 @@
 #   cd native/zkfol_zinc_plus && ZKFOL_UAIR_DIR=/tmp/uairs \
 #     cargo test --release -- --nocapture --test-threads=1 how_far_a_real_proof
 #
-# The format is whitespace-separated tokens, each section a label and a count;
+# Each emission is written twice: `<name>.uair`, the whole payload including the
+# witness, which the Rust side proves, and `<name>.stmt`, the same emission as
+# `Zkfol.Uair.Wire` writes it, which is the statement alone and is what a verifier
+# is handed.
+#
+# The uair format is whitespace-separated tokens, each section a label and a count;
 # `parse_dump` in native/zkfol_zinc_plus/src/measure.rs reads it back. Only i64
 # cells are written, because that is the only width the Rust reader takes; a
 # statement needing wider cells says so and is skipped.
 alias Zkfol.{Pipeline, Statement, Uair, Interpretation}
+alias Zkfol.Uair.Wire
 alias Zkfol.Uair.{Plain, Composed}
 
 defmodule Dump do
@@ -119,9 +125,15 @@ for {name, build} <- statements do
         path = Path.join(out, "#{name}.uair")
         File.write!(path, Dump.render(uair))
 
+        # The same emission as the wire carries it, so the Rust side can verify from
+        # the statement alone rather than from the payload it proved.
+        {:ok, statement} = Wire.encode(uair)
+        File.write!(Path.join(out, "#{name}.stmt"), statement)
+
         IO.puts(
           "#{name}: len #{Interpretation.len(witness)}, num_vars #{Uair.num_vars(uair)}, " <>
-            "#{length(uair.columns)} cols -> #{File.stat!(path).size} bytes"
+            "#{length(uair.columns)} cols -> #{File.stat!(path).size} bytes, " <>
+            "statement #{byte_size(statement)} bytes"
         )
     end
   else

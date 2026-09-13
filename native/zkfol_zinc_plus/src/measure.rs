@@ -320,15 +320,15 @@ fn where_the_encoder_stops_at_each_cell_width() {
 }
 
 /// A real statement's UAIR, as Elixir dumped it: what the NIF would receive.
-struct Dumped {
-    spec: Spec,
-    columns: Vec<Vec<i64>>,
-    num_vars: usize,
+pub(crate) struct Dumped {
+    pub(crate) spec: Spec,
+    pub(crate) columns: Vec<Vec<i64>>,
+    pub(crate) num_vars: usize,
 }
 
 /// Parse the dump: whitespace-separated tokens, each section a label and a
 /// count. Written by `Dump.render/1` on the Elixir side.
-fn parse_dump(text: &str) -> Dumped {
+pub(crate) fn parse_dump(text: &str) -> Dumped {
     fn word<'a>(tokens: &[&'a str], at: &mut usize) -> &'a str {
         let t = tokens[*at];
         *at += 1;

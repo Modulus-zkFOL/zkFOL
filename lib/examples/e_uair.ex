@@ -20,6 +20,7 @@ defmodule Examples.EUair do
   alias Zkfol.Semantics
   alias Zkfol.Statement
   alias Zkfol.Uair
+  alias Zkfol.Uair.Wire
   alias Zkfol.ZincPlus
 
   @doc "I take the plain route on purpose: the trace's own values need int768."
@@ -407,6 +408,59 @@ defmodule Examples.EUair do
     assert hd(claimed_sixteen.columns) == [16 | List.duplicate(1, 7)]
 
     [claimed_five, claimed_sixteen]
+  end
+
+  @doc """
+  I am the statement a box is locked to: the spec and the public columns as one byte
+  string, and the 32 bytes it earns.
+
+  A box is 32 bytes and everything else about a spend is the spender's, so the 32 bytes
+  have to pin the whole statement. Held to a declared length the spec no longer moves
+  under the witness, which stops a spender choosing the circuit; it does not stop them
+  choosing the claim. Unclaimed, `hop(5)` and `hop(16)` write the same bytes and earn the
+  same commitment, so one box opens for both, and that is the hole rather than the fix.
+  Claimed, `n` heads a public column, the bytes part, and the commitments part with them.
+  """
+  @spec statement_pins_the_claim() :: %{binary() => binary()}
+  example statement_pins_the_claim do
+    hopped = fn n ->
+      {:ok, statement, _trace} =
+        Pipeline.run(Pipeline.default(), %Statement{rels: [EAl.hop_rel()], args: [n]})
+
+      {Statement.pred(statement), Statement.witness(statement)}
+    end
+
+    {pred, five} = hopped.(5)
+    {_again, sixteen} = hopped.(16)
+
+    written = fn witness, claims ->
+      {:ok, uair} = Uair.emit(pred, witness, claims, 2)
+      {:ok, bytes} = Wire.encode(uair)
+      bytes
+    end
+
+    bare_five = written.(five, [])
+    bare_sixteen = written.(sixteen, [])
+    claimed_five = written.(five, [{"n", 1, 2}])
+    claimed_sixteen = written.(sixteen, [{"n", 1, 2}])
+
+    assert <<"ZKFS", 1, _rest::binary>> = bare_five
+    assert written.(five, []) == bare_five
+
+    # Unclaimed the two statements are one statement, which is the thing to see.
+    assert bare_five == bare_sixteen
+    assert Wire.digest(bare_five) == Wire.digest(bare_sixteen)
+
+    # Claimed they are two, and the claim is the only reason.
+    assert claimed_five != claimed_sixteen
+    assert Wire.digest(claimed_five) != Wire.digest(claimed_sixteen)
+
+    # A claim costs more than the column it publishes: the row it names is touched by
+    # the pointer query, so `twinned/4` hands the claim to a twin and the predicate
+    # gains the bonds tying them, which the program then carries.
+    assert byte_size(claimed_five) - byte_size(bare_five) > 8 * 2 ** 3
+
+    Map.new([bare_five, claimed_five, claimed_sixteen], &{Wire.digest(&1), &1})
   end
 
   ############################################################

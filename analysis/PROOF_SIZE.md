@@ -87,6 +87,25 @@ ensure in advance that the encoding will not overflow"). Worth reporting
 upstream. The balanced shape stays well clear of it, but nothing in the
 pinned code stops a caller walking into it.
 
+### What it does for the predicates we actually run
+
+Nothing, and that is the honest headline. `balanced_row_len` picks the same
+shape flat already had at today's trace lengths, so the three predicates
+recorded in the Modulus node's `DIVERGENCE.md` come out byte for byte
+unchanged, measured through `mix test` and `Examples.EBench`:
+
+| predicate | program steps | proof bytes, flat | proof bytes, balanced |
+|---|---:|---:|---:|
+| `power(8)` | 179 | 40916 | 40916 |
+| `fibonacci(8)` | 187 | 35340 | 35340 |
+| `hop(16)` | 231 | 112886 | 112886 |
+
+A trace of about 200 rows sits at the geometric mean already, so there is no
+shape to choose. The change is a growth-curve fix, not a size fix: it matters
+from roughly 1024 rows upward, and it is what stops the commitment refusing
+outright above 16384. Identical bytes are also the evidence that it is not a
+regression on the small end.
+
 ## 3. Remaining levers, largest first
 
 1. **Merkle paths are not batched.** `open_merkle_trees_for_column_inner`

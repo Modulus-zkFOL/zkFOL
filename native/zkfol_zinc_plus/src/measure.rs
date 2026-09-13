@@ -261,3 +261,72 @@ fn the_default_shape_stays_inside_the_encoder() {
         }
     }
 }
+
+/// Where the IPRS encoder actually stops, at each cell width.
+///
+/// `MAX_SAFE_ROW_LEN` is one flat number for all three tiers, chosen as the
+/// widest row measured to survive. Whether that is the real bound, or merely
+/// the widest anyone tried, is a question for measurement rather than for the
+/// constant's own docstring. Wide cells carry bigger values into the same
+/// butterfly, so the bound could well be tighter for them, not looser.
+#[test]
+fn where_the_encoder_stops_at_each_cell_width() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    const NUM_VARS: usize = 16; // 65536 cells, enough to ask for a wide row
+    const COLS: usize = 4;
+    let rows = 1usize << NUM_VARS;
+
+    *SPEC.lock().unwrap() = Some(Spec {
+        num_cols: COLS,
+        num_public: 1,
+        bin_cols: 0,
+        shifts: vec![],
+        program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
+        lookups: vec![],
+        reads: vec![],
+    });
+
+    // The panics are the answer here, so stop them printing a backtrace each.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+
+    println!();
+    for tier in ["i64", "int768", "int7040"] {
+        let mut widest = 0usize;
+        let mut first_failure = None;
+        let mut row_len = 64usize;
+        while row_len <= rows {
+            let payload = || match tier {
+                "i64" => Payload::I64(counting(rows, COLS, |i| i as i64, 0)),
+                "int768" => Payload::Big(counting(rows, COLS, limb(12), vec![0; 12])),
+                _ => Payload::Huge(counting(rows, COLS, limb(110), vec![0; 110])),
+            };
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                run(payload(), vec![], NUM_VARS, 1, false, Some(row_len))
+            }));
+            match outcome {
+                Ok(Ok(_)) => widest = row_len,
+                Ok(Err(e)) => {
+                    if first_failure.is_none() {
+                        first_failure = Some(format!("{row_len}: refused, {e}"));
+                    }
+                }
+                Err(_) => {
+                    if first_failure.is_none() {
+                        first_failure = Some(format!("{row_len}: panicked"));
+                    }
+                }
+            }
+            row_len *= 2;
+        }
+        println!(
+            "{:>8}  widest row_len that encodes and verifies: {:>7}   first failure: {}",
+            tier,
+            widest,
+            first_failure.unwrap_or_else(|| "none".to_string())
+        );
+    }
+    std::panic::set_hook(previous);
+    println!();
+}

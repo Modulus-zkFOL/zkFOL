@@ -196,46 +196,76 @@ not an implementation detail.
    third. Not attempted here: "it still verified" is not an overflow
    argument, and this needs the real bound from the Zinc+ authors.
 
-3. **`COLUMN_OPENINGS = 100` is the soundness parameter, and it is not the
-   free win it looked like.** Both the column and Merkle terms are linear in
-   it, and an earlier draft of this document guessed the count could drop to
-   about 43. That guess was wrong, and the paper says why.
+3. **`COLUMN_OPENINGS = 100` is exactly right. Leave it alone.**
 
-   ePrint 2026/855 Theorem 6.2 gives the spot-check error exactly:
+   This entry has been wrong twice. It first guessed the count could fall to
+   about 43. It then said the paper contradicted itself and the answer was
+   unknowable without asking the authors. Neither was true, and the paper
+   settles it.
+
+   ePrint 2026/855 Theorem 6.2 gives the spot-check error as `(1 - beta)^C`,
+   where `C` is the opening count and `beta` the proximity radius: Definition
+   3.3 makes it a distance, agreement domains being the coordinate subsets of
+   fractional size above `1 - beta` on which the word is a codeword. Theorem
+   3.4 fixes how large `beta` may be, in terms of the code's relative distance
+   `delta`, as the "1.5 Johnson bound":
 
    ```
-   err2 = (1 - beta)^C
+   beta = 1 - (1 - delta + eps)^(1/3),        eps < 0.18
    ```
 
-   `C` is the opening count, `beta` the proximity parameter. So the count
-   needed for `lambda` bits is `lambda / log2(1/(1-beta))`, and everything
-   turns on `beta`, which the paper does not pin down in a form that can be
-   read off. Worse, its own two statements of the parameters disagree:
-   section 2.5 says "IPRS codes of rate 1/8 ... the proximity parameter is set
-   to the 1.5 Johnson bound", and footnote 9 says "in our experiments we use a
-   rate of 1/4 and the Unique Decoding Radius (UDR), since in this parameter
-   regime the UDR leads to better performance than the 1.5 Johnson bound".
+   The name follows from the exponent: the ordinary Johnson bound is
+   `1 - rho^(1/2)`, and `1/3 = 1/(2 * 1.5)`. IPRS codes are MDS with
+   `delta = 1 - k/n + 1/n`, so `1 - delta` is the rate.
 
-   At our rate of 1/8, the three candidate readings land in different places:
+   The alternative any Brakedown-style scheme can fall back on is the unique
+   decoding radius, `delta/2`. Which of the two is larger, and so which gives
+   the better soundness per opening, depends on the rate:
 
-   | reading of `beta` | value at rate 1/8 | bits per opening | what C = 100 buys |
-   |---|---:|---:|---:|
-   | Unique decoding radius, `(1-rho)/2` | 0.4375 | 0.83 | 83 bits, **short** |
-   | `1 - rho^(1/3)` | 0.5 | 1.00 | 100 bits, exact |
-   | Johnson, `1 - sqrt(rho)` | 0.6464 | 1.50 | 150 bits, generous |
+   | rate | delta | UDR | 1.5 Johnson | better | bits per opening | C for 100 bits |
+   |-----:|------:|----:|------------:|:-------|-----------------:|---------------:|
+   | 1/2 | 0.500 | 0.4375 | 0.2063 | UDR | 0.415 | 241 |
+   | 1/4 | 0.750 | 0.3750 | 0.3700 | UDR | 0.678 | 148 |
+   | **1/8** | 0.875 | 0.4375 | **0.5000** | **1.5 Johnson** | **1.000** | **100** |
+   | 1/16 | 0.938 | 0.4688 | 0.6031 | 1.5 Johnson | 1.333 | 75 |
 
-   The name is suggestive: Johnson at rate 1/8 is 1.48x the unique decoding
-   radius, so "1.5 Johnson" most likely means the ordinary Johnson bound, which
-   would make 100 openings worth 150 bits and 67 enough for 100. But the exact
-   fit of the middle row against a codebase that ships exactly 100 openings is
-   hard to ignore.
+   They cross at a rate of about 1/4.24. That is the whole story, and it
+   dissolves the apparent contradiction recorded here earlier. Section 2.5
+   describes rate 1/8 with the 1.5 Johnson bound; footnote 9 describes rate
+   1/4 with the unique decoding radius "since in this parameter regime the
+   UDR leads to better performance than the 1.5 Johnson bound". Both are
+   right. They are two configurations either side of the crossover, each
+   taking the better bound.
 
-   Settling it needs the definition from [Zei24] and the `beta` the IPRS code
-   family actually achieves, not a reading of the benchmark prose. Until then
-   the honest position is that this knob may be **under**-provisioned rather
-   than over, and nobody should touch it. Worth asking the authors, not
-   because the bound is missing, but because their own parameter description
-   contradicts itself.
+   At our rate of 1/8 the bound is `beta = 0.5`, so each opening is worth
+   exactly one bit and **`C = 100` buys exactly 100 bits**, which is the
+   security target the paper states. The count is neither generous nor short.
+   Cutting it costs a bit of security per opening removed.
+
+   One caveat, and it is the only live question left here. `eps` is not free:
+   it appears in the other error term as `n / (eps * |R|)`, so it is chosen to
+   balance, and it eats into `beta`:
+
+   | eps | beta | bits per opening | what C = 100 buys |
+   |----:|-----:|-----------------:|------------------:|
+   | 0.00 | 0.5000 | 1.000 | 100 bits |
+   | 0.01 | 0.4870 | 0.963 | 96 bits |
+   | 0.05 | 0.4407 | 0.838 | 84 bits |
+   | 0.18 | 0.3269 | 0.571 | 57 bits |
+
+   So the honest statement is that 100 openings buy 100 bits in the limit and
+   somewhat fewer in practice, by an amount set by an `eps` the implementation
+   picks rather than states. That is worth asking the authors. It is not a
+   reason to touch the constant, which can only go up.
+
+   Reading note: the extracted text of Theorem 3.4 shows the condition as
+   `beta > (1 - delta + eps)^(1/3)`. Taken literally that is backwards, since a
+   larger `beta` admits more agreement domains and makes MCA harder, and it
+   would let `beta` approach 1 for free. Read as the complement above, the
+   theorem, the bound's name, and footnote 9's rate-1/4 remark all agree, and
+   `C = 100` lands exactly on the paper's own 100-bit target. That is three
+   independent checks, but it is still a reading of a dropped symbol rather
+   than the symbol itself.
 
 4. **Cell width is the multiplier.** The same 1024-row statement costs 71544
    bytes at i64, 179256 at 768-bit cells and 1038776 at 7040-bit cells.

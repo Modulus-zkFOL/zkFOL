@@ -61,11 +61,29 @@ pub const COLUMN_OPENINGS: usize = 100;
 /// Above this the radix-8 NTT butterfly overflows its codeword type. Upstream
 /// knows the check is missing and says so in `IprsCode`'s own TODO: "Calculate
 /// max expected `Zt::Cw::COEFF_BIT_WIDTH` to ensure in advance that the
-/// encoding will not overflow". 16384 is the largest width measured to encode
-/// and verify, at every cell width; 32768 panics under [[PERFORM_CHECKS]] and,
-/// without them, silently produced a codeword the verifier then rejected for
-/// proximity. Measured, not derived: the real bound depends on cell width and
-/// nobody has computed it.
+/// encoding will not overflow".
+///
+/// The mechanism is the depth heuristic, not the row width as such.
+/// `new_with_optimal_depth` steps from three radix-8 stages to four at exactly
+/// `row_len` 32768, and each stage adds about 26 bits of growth, eight terms
+/// each scaled by a twiddle under the 7340033 modulus. Three stages fit i128
+/// comfortably; four do not.
+///
+/// Measured per tier, walking `row_len` up until the encoder gives out:
+///
+/// ```text
+///     i64  widest that encodes and verifies:  16384   first failure: 32768 panicked
+///  int768  widest that encodes and verifies:  65536   first failure: none
+/// int7040  widest that encodes and verifies:  65536   first failure: none
+/// ```
+///
+/// The wide tiers reached the probe's own ceiling rather than their own. That
+/// is not licence to raise this constant for them: the probe fills cells with
+/// small counting values, so a 7040 bit cell held a 16 bit number and had
+/// thousands of bits of slack that a real statement would spend. A wide tier
+/// carrying wide values could give out sooner than i64, not later. So the cap
+/// stays flat and conservative until someone measures the tiers at full value
+/// magnitude, or derives the bound properly.
 pub const MAX_SAFE_ROW_LEN: usize = 16384;
 /// Prover-side overflow checks, on.
 ///

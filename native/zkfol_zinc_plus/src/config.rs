@@ -49,9 +49,34 @@ pub const FIELD_LIMBS: usize = U64::LIMBS * 4;
 /// Repetition factor for the linear code, an inverse rate.
 const REP_FACTOR: usize = 8;
 /// Columns each opening samples, the PCS soundness parameter.
+///
+/// 100, and it should stay there. At inverse rate 8 the 1.5 Johnson bound puts
+/// the proximity radius at 1/2 (ePrint 2026/855 Theorem 3.4), so an opening is
+/// worth one bit and 100 of them buy the paper's stated 100 bit target exactly.
+/// It is not slack to spend on proof size; see zkFOL `analysis/PROOF_SIZE.md`.
 pub const COLUMN_OPENINGS: usize = 100;
-/// Prover-side self-checks, off in earnest runs as in the upstream bench.
-pub const PERFORM_CHECKS: bool = zinc_utils::UNCHECKED;
+
+/// Widest row the IPRS encoder is known to survive, in cells.
+///
+/// Above this the radix-8 NTT butterfly overflows its codeword type. Upstream
+/// knows the check is missing and says so in `IprsCode`'s own TODO: "Calculate
+/// max expected `Zt::Cw::COEFF_BIT_WIDTH` to ensure in advance that the
+/// encoding will not overflow". 16384 is the largest width measured to encode
+/// and verify, at every cell width; 32768 panics under [[PERFORM_CHECKS]] and,
+/// without them, silently produced a codeword the verifier then rejected for
+/// proximity. Measured, not derived: the real bound depends on cell width and
+/// nobody has computed it.
+pub const MAX_SAFE_ROW_LEN: usize = 16384;
+/// Prover-side overflow checks, on.
+///
+/// The upstream bench runs them off, and a bench is right to. A prover that
+/// answers a chain is not: with them off, an encoder that overflows produces a
+/// codeword that is not an encoding of anything, and the verifier reports a
+/// proximity failure rather than the overflow. That is exactly what a trace at
+/// `row_len` 32768 did here until these were turned on, at which point it says
+/// "Addition overflow" in the radix-8 butterfly instead. Measured cost: within
+/// noise up to 4096 trace rows, about 7% at 16384 and 14% at 65536.
+pub const PERFORM_CHECKS: bool = zinc_utils::CHECKED;
 
 pub type F = MontyField<FIELD_LIMBS>;
 type Fmod = Uint<FIELD_LIMBS>;
@@ -249,5 +274,16 @@ fn balanced_row_len(poly_size: usize, cols: usize, cw: usize, comb: usize) -> us
     }
     let ideal = (COLUMN_OPENINGS * poly_size * cols.max(1) * cw) / comb;
     let floor = 1 << ideal.isqrt().max(1).ilog2();
-    floor.clamp(64, poly_size)
+    floor.clamp(64, poly_size.min(MAX_SAFE_ROW_LEN))
+}
+
+/// [[balanced_row_len]] at the i64 tier's widths, for the shape test.
+#[cfg(test)]
+pub fn balanced_row_len_for_test(poly_size: usize, cols: usize) -> usize {
+    balanced_row_len(
+        poly_size,
+        cols,
+        std::mem::size_of::<i128>(),
+        std::mem::size_of::<CombR>(),
+    )
 }

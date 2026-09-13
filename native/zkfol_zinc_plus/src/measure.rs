@@ -108,7 +108,9 @@ fn aspect_ratio_sweep() {
             "row_len", "num_rows", "proof_bytes", "prove_ms", "verify_ms"
         );
         let mut row_len = 64usize;
-        while row_len <= poly_size {
+        // Past MAX_SAFE_ROW_LEN the encoder overflows rather than returning, so the
+        // sweep would abort instead of printing a row.
+        while row_len <= poly_size.min(crate::config::MAX_SAFE_ROW_LEN) {
             match measure_at(num_vars, num_cols, Some(row_len)) {
                 Ok((bytes, prove_ms, verify_ms)) => println!(
                     "{:>9} {:>9} {:>14} {:>12.1} {:>12.1}",
@@ -236,4 +238,26 @@ fn how_far_a_proof_compresses() {
         );
     }
     println!();
+}
+
+/// The commitment shape never exceeds what the encoder survives.
+///
+/// `balanced_row_len` reaches for roughly `16 * sqrt(poly_size * cols)`, which
+/// would pass `MAX_SAFE_ROW_LEN` at a few million trace rows. Past it the
+/// radix-8 butterfly overflows: a panic with checks on, and without them a
+/// codeword the verifier rejects for proximity, which is a much worse way to
+/// find out.
+#[test]
+fn the_default_shape_stays_inside_the_encoder() {
+    for num_vars in 6..=24 {
+        for cols in [1usize, 4, 8, 32] {
+            let poly_size = 1usize << num_vars;
+            let row_len = crate::config::balanced_row_len_for_test(poly_size, cols);
+            assert!(
+                row_len <= crate::config::MAX_SAFE_ROW_LEN,
+                "num_vars {num_vars}, {cols} cols picked row_len {row_len}"
+            );
+            assert!(row_len <= poly_size, "row_len {row_len} exceeds poly_size {poly_size}");
+        }
+    }
 }

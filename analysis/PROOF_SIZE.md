@@ -75,7 +75,31 @@ above, and at every point of the same sweep on the two wide tiers:
 
 8 of 8 predicted optima matched measurement.
 
-### The refusal at 65536
+### The refusal at 65536 is an integer overflow, not a proximity problem
+
+Turning on the prover's own overflow checks, which the pinned config had off
+because the upstream bench has them off, renames the failure:
+
+```
+panicked at zip-plus/src/code/iprs/pntt/radix8/butterfly.rs:39: Addition overflow
+panicked at zip-plus/src/code/iprs.rs:101: Multiplication by twiddle should not overflow
+```
+
+So the encoder overflows its codeword type and emits something that is not an
+encoding of anything, and the verifier then correctly reports that it is not
+close to the code. `IprsCode`'s own TODO says the check is missing: "Calculate
+max expected `Zt::Cw::COEFF_BIT_WIDTH` to ensure in advance that the encoding
+will not overflow". Worth reporting upstream, because with checks off it is a
+silent wrong answer rather than an error.
+
+Every width up to 16384 encodes and verifies under checks, at all three cell
+widths; 32768 is the first that panics. `MAX_SAFE_ROW_LEN` caps the commitment
+shape there, and `PERFORM_CHECKS` now stays on: measured cost is within noise
+to 4096 trace rows, about 7% at 16384 and 14% at 65536, which is a small price
+for a loud failure over a quiet one.
+
+### The old note on the refusal
+
 
 At `poly_size = 65536` and `row_len` at or above 32768 on the i64 tier, the
 verifier refuses with
@@ -189,12 +213,23 @@ not an implementation detail.
    together. That makes it an upstream change to
    `NethermindEth/zinc-plus`, not a patch we can carry.
 
-2. **`CombR` looks over-provisioned at the i64 tier.** `CombR = Int<6>`, 384
-   bits, holds a combination of at most `num_rows` i64 cells against i128
-   challenges: about 64 + 128 + log2(num_rows) + log2(cols) bits, roughly 205
-   at the shapes we use. `Int<4>` would cut the `combined_row` term by a
-   third. Not attempted here: "it still verified" is not an overflow
-   argument, and this needs the real bound from the Zinc+ authors.
+2. **`CombR` is not the binding constraint, and narrowing it is not the lever.**
+   An earlier entry here reasoned that `CombR = Int<6>` at 384 bits held about
+   205 bits of value and suggested trying `Int<4>`. The reasoning was not
+   testable and the suggestion was aimed at the wrong type.
+
+   The prover carries its own overflow check on exactly this accumulation, so
+   the question is answerable by running rather than arguing. Turned on across
+   34 shapes, five trace lengths by every legal width by three cell widths, the
+   combined-row check ("Addition overflow while combining rows across polys")
+   never fires. What does fire is the IPRS encoder overflowing `Cw`, which is a
+   different type in a different place, and is the subject of the section
+   above.
+
+   So `CombR` has headroom nothing has yet consumed, and whether it could be
+   narrower is unanswered. It is also uninteresting: it would trim the combined
+   row term, which at the balanced shape is not where the bytes are. The bytes
+   are in the Merkle paths.
 
 3. **`COLUMN_OPENINGS = 100` is exactly right. Leave it alone.**
 

@@ -165,11 +165,46 @@ not an implementation detail.
    third. Not attempted here: "it still verified" is not an overflow
    argument, and this needs the real bound from the Zinc+ authors.
 
-3. **`COLUMN_OPENINGS = 100` is the soundness parameter.** Both the column
-   and Merkle terms are linear in it. At inverse rate 8 the per-query
-   rejection probability is high, so the count needed for a given security
-   level may be well under 100, but that is a question for the Zinc+
-   security analysis, not something to tune by measurement.
+3. **`COLUMN_OPENINGS = 100` is the soundness parameter, and it is not the
+   free win it looked like.** Both the column and Merkle terms are linear in
+   it, and an earlier draft of this document guessed the count could drop to
+   about 43. That guess was wrong, and the paper says why.
+
+   ePrint 2026/855 Theorem 6.2 gives the spot-check error exactly:
+
+   ```
+   err2 = (1 - beta)^C
+   ```
+
+   `C` is the opening count, `beta` the proximity parameter. So the count
+   needed for `lambda` bits is `lambda / log2(1/(1-beta))`, and everything
+   turns on `beta`, which the paper does not pin down in a form that can be
+   read off. Worse, its own two statements of the parameters disagree:
+   section 2.5 says "IPRS codes of rate 1/8 ... the proximity parameter is set
+   to the 1.5 Johnson bound", and footnote 9 says "in our experiments we use a
+   rate of 1/4 and the Unique Decoding Radius (UDR), since in this parameter
+   regime the UDR leads to better performance than the 1.5 Johnson bound".
+
+   At our rate of 1/8, the three candidate readings land in different places:
+
+   | reading of `beta` | value at rate 1/8 | bits per opening | what C = 100 buys |
+   |---|---:|---:|---:|
+   | Unique decoding radius, `(1-rho)/2` | 0.4375 | 0.83 | 83 bits, **short** |
+   | `1 - rho^(1/3)` | 0.5 | 1.00 | 100 bits, exact |
+   | Johnson, `1 - sqrt(rho)` | 0.6464 | 1.50 | 150 bits, generous |
+
+   The name is suggestive: Johnson at rate 1/8 is 1.48x the unique decoding
+   radius, so "1.5 Johnson" most likely means the ordinary Johnson bound, which
+   would make 100 openings worth 150 bits and 67 enough for 100. But the exact
+   fit of the middle row against a codebase that ships exactly 100 openings is
+   hard to ignore.
+
+   Settling it needs the definition from [Zei24] and the `beta` the IPRS code
+   family actually achieves, not a reading of the benchmark prose. Until then
+   the honest position is that this knob may be **under**-provisioned rather
+   than over, and nobody should touch it. Worth asking the authors, not
+   because the bound is missing, but because their own parameter description
+   contradicts itself.
 
 4. **Cell width is the multiplier.** The same 1024-row statement costs 71544
    bytes at i64, 179256 at 768-bit cells and 1038776 at 7040-bit cells.

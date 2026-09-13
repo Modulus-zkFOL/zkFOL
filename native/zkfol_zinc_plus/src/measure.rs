@@ -202,21 +202,6 @@ fn limb(width: usize) -> impl Fn(usize) -> Vec<u64> {
 /// both bracket zstd-3.
 #[test]
 fn how_far_a_proof_compresses() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    fn squeeze(tool: &str, args: &[&str], bytes: &[u8]) -> Option<usize> {
-        let mut child = Command::new(tool)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        child.stdin.take()?.write_all(bytes).ok()?;
-        Some(child.wait_with_output().ok()?.stdout.len())
-    }
-
     println!();
     println!(
         "{:>9} {:>7} {:>12} {:>12} {:>7} {:>12} {:>7}",
@@ -226,8 +211,8 @@ fn how_far_a_proof_compresses() {
         measure(num_vars, num_cols).expect("prove");
         let raw = LAST_PROOF.lock().unwrap().clone();
         assert!(!raw.is_empty(), "the macro did not capture the proof");
-        let gz = squeeze("gzip", &["-6", "-c"], &raw).unwrap_or(0);
-        let xz = squeeze("xz", &["-6", "-c"], &raw).unwrap_or(0);
+        let gz = squeezed("gzip", &["-6", "-c"], &raw).unwrap_or(0);
+        let xz = squeezed("xz", &["-6", "-c"], &raw).unwrap_or(0);
         println!(
             "{:>9} {:>7} {:>12} {:>12} {:>6.2}x {:>12} {:>6.2}x",
             num_vars,
@@ -331,5 +316,208 @@ fn where_the_encoder_stops_at_each_cell_width() {
         );
     }
     std::panic::set_hook(previous);
+    println!();
+}
+
+/// A real statement's UAIR, as Elixir dumped it: what the NIF would receive.
+struct Dumped {
+    spec: Spec,
+    columns: Vec<Vec<i64>>,
+    num_vars: usize,
+}
+
+/// Parse the dump: whitespace-separated tokens, each section a label and a
+/// count. Written by `Dump.render/1` on the Elixir side.
+fn parse_dump(text: &str) -> Dumped {
+    fn word<'a>(tokens: &[&'a str], at: &mut usize) -> &'a str {
+        let t = tokens[*at];
+        *at += 1;
+        t
+    }
+    fn number(tokens: &[&str], at: &mut usize) -> i64 {
+        let t = word(tokens, at);
+        t.parse().unwrap_or_else(|_| panic!("not a number: {t}"))
+    }
+    fn labelled(tokens: &[&str], at: &mut usize, label: &str) -> usize {
+        assert_eq!(word(tokens, at), label, "expected section {label}");
+        number(tokens, at) as usize
+    }
+
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let tokens = tokens.as_slice();
+    let mut at = 0usize;
+
+    let num_cols = labelled(tokens, &mut at, "num_cols");
+    let num_public = labelled(tokens, &mut at, "num_public");
+    let num_vars = labelled(tokens, &mut at, "num_vars");
+
+    let shifts = (0..labelled(tokens, &mut at, "shifts"))
+        .map(|_| (number(tokens, &mut at) as usize, number(tokens, &mut at) as usize))
+        .collect();
+
+    let program = (0..labelled(tokens, &mut at, "program"))
+        .map(|_| {
+            let op = word(tokens, &mut at).to_string();
+            let arg = number(tokens, &mut at);
+            match op.as_str() {
+                "up" => Op::Up(arg as usize),
+                "down" => Op::Down(arg as usize),
+                "const" => Op::Const(arg),
+                "add" => Op::Add,
+                "mul" => Op::Mul,
+                other => panic!("unknown op {other}"),
+            }
+        })
+        .collect();
+
+    let word_lookups = (0..labelled(tokens, &mut at, "word_lookups"))
+        .map(|_| {
+            let column = number(tokens, &mut at) as usize;
+            let width = number(tokens, &mut at) as usize;
+            (column, width, number(tokens, &mut at) as usize)
+        })
+        .collect();
+
+    let selected = (0..labelled(tokens, &mut at, "selected"))
+        .map(|_| {
+            let columns: Vec<usize> = (0..number(tokens, &mut at))
+                .map(|_| number(tokens, &mut at) as usize)
+                .collect();
+            let values: Vec<u64> = (0..number(tokens, &mut at))
+                .map(|_| number(tokens, &mut at) as u64)
+                .collect();
+            let selections = (0..number(tokens, &mut at))
+                .map(|_| {
+                    (0..number(tokens, &mut at))
+                        .map(|_| (number(tokens, &mut at) as u32, number(tokens, &mut at) as u32))
+                        .collect()
+                })
+                .collect();
+            crate::runtime::Selected { columns, values, selections }
+        })
+        .collect();
+
+    let point_ties = (0..labelled(tokens, &mut at, "point_ties"))
+        .map(|_| crate::runtime::Tie {
+            column: number(tokens, &mut at) as usize,
+            row: number(tokens, &mut at) as usize,
+            target: crate::runtime::TieTarget::Broadcast(number(tokens, &mut at) as usize),
+        })
+        .collect();
+
+    let reads = (0..labelled(tokens, &mut at, "reads"))
+        .map(|_| {
+            let value = number(tokens, &mut at) as usize;
+            let bits =
+                (0..number(tokens, &mut at)).map(|_| number(tokens, &mut at) as usize).collect();
+            (value, bits, number(tokens, &mut at) as usize)
+        })
+        .collect();
+
+    let cells = labelled(tokens, &mut at, "cells");
+    assert_eq!(cells, num_cols, "the dump's cell columns disagree with num_cols");
+    let rows = number(tokens, &mut at) as usize;
+    let columns =
+        (0..cells).map(|_| (0..rows).map(|_| number(tokens, &mut at)).collect()).collect();
+    assert_eq!(at, tokens.len(), "the dump has {} trailing tokens", tokens.len() - at);
+
+    Dumped {
+        spec: Spec {
+            num_cols,
+            num_public,
+            shifts,
+            program,
+            word_lookups,
+            selected,
+            point_ties,
+            reads,
+        },
+        columns,
+        num_vars,
+    }
+}
+
+/// Compress `bytes` by piping them through `tool`, or `None` if it is absent.
+fn squeezed(tool: &str, args: &[&str], bytes: &[u8]) -> Option<usize> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(tool)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(bytes).ok()?;
+    Some(child.wait_with_output().ok()?.stdout.len())
+}
+
+/// How far a real predicate's proof compresses, measured on its own bytes.
+///
+/// The test above proves `col0 + col1 = 0` over a wide, shallow trace. A
+/// predicate the pipeline emits looks nothing like that: few rows, many
+/// columns, word lookups, a pointer query. The two diverged when the backend
+/// pin moved to 0.5.0, the real proofs growing about 40% while the synthetic
+/// ones did not move, so a ratio taken off a synthetic proof stopped saying
+/// anything about a real one.
+///
+/// An Ergo input's spending proof field tops out at 65535 bytes, so the
+/// question is whether a real proof fits after deflate. `analysis/dump_uairs.exs`
+/// writes the payloads; point `ZKFOL_UAIR_DIR` at where it wrote them and this
+/// proves each one. With the variable unset there is nothing to measure and the
+/// test says so rather than passing silently on nothing.
+#[test]
+fn how_far_a_real_proof_compresses() {
+    const INPUT_PROOF_FIELD: usize = 65535;
+
+    let Ok(dir) = std::env::var("ZKFOL_UAIR_DIR") else {
+        println!("\nZKFOL_UAIR_DIR unset: no real UAIRs to measure\n");
+        return;
+    };
+
+    let mut dumps: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("cannot read {dir}: {e}"))
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "uair"))
+        .collect();
+    dumps.sort();
+    assert!(!dumps.is_empty(), "no .uair dumps under {dir}");
+
+    println!();
+    println!(
+        "{:>20} {:>5} {:>5} {:>5} {:>10} {:>10} {:>7} {:>10} {:>7}",
+        "statement", "vars", "cols", "rows", "raw", "gzip -9", "ratio", "xz -9", "ratio"
+    );
+    for path in dumps {
+        let text = std::fs::read_to_string(&path).expect("read dump");
+        let dumped = parse_dump(&text);
+        let (cols, rows) = (dumped.columns.len(), dumped.columns[0].len());
+        let num_public = dumped.spec.num_public;
+        *SPEC.lock().unwrap() = Some(dumped.spec);
+        LAST_PROOF.lock().unwrap().clear();
+
+        run(Payload::I64(dumped.columns), dumped.num_vars, num_public, None)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let raw = LAST_PROOF.lock().unwrap().clone();
+        assert!(!raw.is_empty(), "the macro did not capture the proof");
+
+        let gz = squeezed("gzip", &["-9", "-c"], &raw).unwrap_or(0);
+        let xz = squeezed("xz", &["-9", "-c"], &raw).unwrap_or(0);
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        println!(
+            "{:>20} {:>5} {:>5} {:>5} {:>10} {:>10} {:>6.2}x {:>10} {:>6.2}x {}",
+            name,
+            dumped.num_vars,
+            cols,
+            rows,
+            raw.len(),
+            gz,
+            raw.len() as f64 / gz.max(1) as f64,
+            xz,
+            raw.len() as f64 / xz.max(1) as f64,
+            if gz <= INPUT_PROOF_FIELD { "fits deflated" } else { "OVER THE FIELD" }
+        );
+    }
     println!();
 }

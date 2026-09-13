@@ -148,10 +148,14 @@ depending on shape. So:
 actually run has gone from comfortably inside the field to sitting on the edge
 of it, and which side it lands depends on the shape of the individual proof.
 
-That reopens the question compression closed. Version 2, proofs carried in the
+That reopened the question compression closed. Version 2, proofs carried in the
 block's `BlockProofs` section, was deferred on the evidence that everything fit
-inline. For `hop` that evidence no longer holds. The register entry deferring it
-should be read against this table.
+inline, and for `hop` that evidence looked gone.
+
+**Section 2c settles it, and the other way.** The 2.40x floor came off synthetic
+proofs, and a real `hop` proof compresses 8.48x, to 19023 bytes. The threshold
+above is real; the band it was measured against was not the right band. What
+does reopen version 2 is trace depth, which 2c pins down.
 
 ### What it does for the predicates we actually run
 
@@ -179,21 +183,29 @@ and puts the ratio at roughly 2x with zstd-3. It holds here, and a little
 better, because zstd is not installed on this host and both available
 compressors are stronger than zstd-3:
 
+Figures re-run on the 0.5.0 pin, so each raw size is the five bytes above what
+sections 1 and 2 record; the ratios are the same to three figures either way.
+
 | trace | cols | raw | gzip -6 | ratio | xz -6 | ratio |
 |------:|-----:|----:|--------:|------:|------:|------:|
-|   256 |    4 |  52144 | 20870 | 2.50x | 20260 | 2.57x |
-|  1024 |    4 |  71544 | 29794 | 2.40x | 28252 | 2.53x |
-|  4096 |    8 | 140880 | 51946 | 2.71x | 48460 | 2.91x |
+|   256 |    4 |  52149 | 20870 | 2.50x | 20260 | 2.57x |
+|  1024 |    4 |  71549 | 29795 | 2.40x | 28256 | 2.53x |
+|  4096 |    8 | 140885 | 51947 | 2.71x | 48460 | 2.91x |
+
+Those are synthetic proofs: a two-column constraint over a wide, shallow trace.
+Section 2c measures the same thing on proofs of predicates the pipeline
+actually emits, and the ratio there runs from 1.86x to 10.8x. Read the band
+above as the shape of the curve, not as a figure to size anything by.
 
 That a Ligero-style proof compresses this well is not a surprise: most of its
 bulk is the combined row and the opened columns, integers whose high limbs are
 mostly zero at the widths we use.
 
 It matters for Modulus more than for Zinc+. Ergo's input proof field tops out
-at 65535 bytes, and raw, a 1024-row trace already exceeds it. Compressed, every
-shape measured here fits, including the 4096-row one. Compression alone moves
-the block's proofs section from a necessity to an optimisation for the large
-end.
+at 65535 bytes, and raw, a 1024-row trace already exceeds it. Every synthetic
+shape measured here fits once compressed, including the 4096-row one, which is
+what put the block's proofs section down as an optimisation rather than a
+necessity. Section 2c is where that conclusion stops holding.
 
 There is a trap in taking it, and it is worth stating before anyone builds on
 this. If the wire format carries compressed bytes and the node prices a spend
@@ -203,6 +215,98 @@ Pricing has to follow the decompressed length, under a hard cap checked during
 decompression, or the format has to stay raw and compression has to live in
 transport where consensus never sees it. That is a consensus format decision,
 not an implementation detail.
+
+## 2c. On real predicates the ratio runs 1.86x to 10.8x, and it decays with depth
+
+Everything in 2b was measured on a synthetic UAIR: `col0 + col1 = 0`, four or
+eight columns, a trace hundreds or thousands of rows deep. A predicate the
+pipeline emits looks nothing like that. `hop` is eight rows and twelve columns
+with a pointer query and three word lookups; the doubled `fibonacci` kernel is
+sixteen rows and thirty-eight columns. When the backend pin moved to 0.5.0 the
+synthetic proofs did not change size and the real ones grew about 40% (section
+2's last subsection), so a compression figure taken off the synthetic proof had
+already stopped saying anything about a real one.
+
+So this measures the real bytes. `analysis/dump_uairs.exs` writes each
+predicate's UAIR out exactly as the NIF receives it; the Rust test
+`how_far_a_real_proof_compresses` reads those dumps back, proves each one and
+squeezes the proof it produced. Both halves are checked in, so the table is
+reproducible rather than reported.
+
+The proving path is the production one: the test calls the same `run/4` that
+`verdict/1` calls off the prover thread, with the same `None` row length, so the
+proof measured is the proof a spend would carry.
+
+Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc 1.94.1,
+cargo release, `zinc-plus-66776a3`, gzip 1.12 and xz 5.4.5.
+
+| statement | vars | cols | rows | raw | gzip -9 | ratio | xz -9 | ratio | inline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `hop(5)` | 3 | 12 | 8 | 161291 | 19265 | 8.37x | 14880 | 10.84x | fits |
+| `hop(16)` | 3 | 12 | 8 | 161291 | 19023 | 8.48x | 14968 | 10.78x | fits |
+| `hop(64)` | 3 | 12 | 8 | 161291 | 18929 | 8.52x | 15052 | 10.72x | fits |
+| `fibonacci(10000)` doubled mod 7919 | 4 | 38 | 16 | 269790 | 54546 | 4.95x | 48160 | 5.60x | fits |
+| `fibonacci(32)` registers | 6 | 6 | 64 | 65102 | 28255 | 2.30x | 27512 | 2.37x | fits |
+| `power(2^32)` | 6 | 7 | 64 | 67258 | 29778 | 2.26x | 29128 | 2.31x | fits |
+| `fibonacci(32)` registers mod | 6 | 8 | 64 | 96777 | 33542 | 2.89x | 32684 | 2.96x | fits |
+| `fibonacci(64)` registers mod | 7 | 8 | 128 | 104830 | 39672 | 2.64x | 38876 | 2.70x | fits |
+| `fibonacci(128)` registers mod | 8 | 8 | 256 | 116055 | 48617 | 2.39x | 47636 | 2.44x | fits |
+| `fibonacci(256)` registers mod | 9 | 8 | 512 | 130900 | 58413 | 2.24x | 56996 | 2.30x | fits |
+| `fibonacci(512)` registers mod | 10 | 8 | 1024 | 148501 | 74546 | 1.99x | 73016 | 2.03x | **over** |
+| `fibonacci(1000)` registers mod | 10 | 8 | 1024 | 148501 | 79640 | 1.86x | 77688 | 1.91x | **over** |
+| `fibonacci(2000)` registers mod | 11 | 8 | 2048 | 176410 | 95055 | 1.86x | 91308 | 1.93x | **over** |
+
+One gap in the coverage: the dump writes i64 cells only, so the undoubled
+`fibonacci(10000)`, whose cells need the 768 bit width, is absent. Every row
+above is a statement that proves at i64.
+
+Three things fall out of it.
+
+**`hop` was never in trouble.** The 40% growth in 0.5.0 took `hop(16)` to
+161291 raw, and against the 2.40x floor of the synthetic band that needed 2.46x
+to fit, which it looked unlikely to get. It gets 8.48x. A `hop` proof is
+nineteen kilobytes deflated, under a third of the field. The concern was an
+artefact of pricing a real proof off a synthetic ratio.
+
+**The ratio is a function of trace depth, and it decays.** The seven rows of
+the `registers mod` sweep are the same predicate at seven trace lengths, so
+nothing varies but depth: 2.89x at 64 rows falling to 1.86x at 2048. A shallow
+trace takes a hundred openings from a codeword only a few dozen positions long,
+so positions are opened more than once and deflate eats the repeats. As the codeword grows past
+the opening count the repetition stops and what is left is field elements,
+which do not compress. `hop`'s 8.5x is the extreme of the same effect: eight
+rows, sixty-four codeword positions, a hundred openings.
+
+**The inline field's limit on this predicate is 512 trace rows.** 512 rows
+lands at 58413 deflated with 7122 bytes of headroom; 1024 rows lands at 74546,
+which is 9011 over. There is no shape between them to try, because `num_vars`
+is an integer. So a `registers mod` derivation past 512 rows cannot ride in the
+input's spending proof field at all, compressed or not, and that is where
+version 2 of `PredicateProposition` stops being an optimisation.
+
+Rows are not the only axis: the doubled kernel is sixteen rows and 38 columns
+and already costs 54546 deflated, so a wide, shallow predicate can reach the
+wall as fast as a narrow, deep one. What the sweep pins down is the boundary
+for one real shape, which is one more than was known before, not a formula.
+Either way it is a hard boundary on what a Modulus contract can be, and it
+should be stated as one rather than left as a compression ratio someone might
+hope moves.
+
+### The node's inflate cap is already below a real proof
+
+`ProofCompression.MaxInflatedBytes` is 256 KiB, sized against the largest proof
+then measured, 140880 bytes, with the cap's own docstring calling it "where
+inline stops being the right answer". The doubled `fibonacci`
+kernel proves at 269790 bytes raw. That is 7646 bytes over the cap, so the node
+would deflate the proof into the field successfully, then refuse to inflate it
+on the way back out.
+
+The cap is a consensus parameter, so this is a report, not a change. The two
+ways out are not equivalent: raising the cap widens the zip-bomb window, while
+pricing the spend by the inflated length under a streaming cap closes it
+without a magic number. That decision belongs with the version 2 format
+decision, since both are answering the same question about what a proof is
+allowed to cost.
 
 ## 3. Remaining levers, largest first
 

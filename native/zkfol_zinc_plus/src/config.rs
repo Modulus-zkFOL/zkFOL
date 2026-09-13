@@ -11,12 +11,18 @@
 //! width, since bits never hold big values.
 //!
 //! The NTT modulus is where we leave the paper's own instantiation, which
-//! benchmarks over F65537 (ePrint 2026/855, section 2). `IprsCode::new`
-//! refuses a codeword at or past the modulus, and a codeword is
-//! `row_len * REP_FACTOR`, so F65537 caps `row_len` at 8192. That binds:
-//! `balanced_row_len` reaches for roughly `16 * sqrt(poly_size)`, which
-//! passes 8192 at about a million trace rows. F7340033 moves the ceiling
-//! to 917504 and costs nothing we have measured.
+//! benchmarks over F65537 (ePrint 2026/855, section 2). A radix-8 NTT needs
+//! a root of unity of order `codeword_len`, and a codeword is
+//! `row_len * REP_FACTOR`, so the ceiling is the largest power of two
+//! dividing `p - 1`, over 8. For F65537 that is `2^16 / 8`, capping
+//! `row_len` at 8192, which binds: `balanced_row_len` reaches for roughly
+//! `16 * sqrt(poly_size)` and passes 8192 at about a million trace rows.
+//!
+//! F7340033 is the fix, and it is not ours: it arrives as the one commit
+//! `mariari/zinc-plus` carries on top of `NethermindEth/zinc-plus`, "a
+//! 23-bit NTT field admitting 2^20 codewords". `7340033 - 1 = 7 * 2^20`, so
+//! the ceiling is `2^20 / 8 = 131072`, which `balanced_row_len` would not
+//! reach until roughly 67 million trace rows.
 
 use crypto_bigint::U64;
 use crypto_primitives::{

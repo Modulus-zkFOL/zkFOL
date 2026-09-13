@@ -5,10 +5,18 @@
 //! type) but ships no concrete instantiation outside its e2e bench. The
 //! tier macro is that instantiation, written once: unit structs, no
 //! type parameters, no restated bounds. The shared choices mirror the
-//! bench: i128 challenges, a Montgomery field over three u64 limbs,
-//! Miller-Rabin, IPRS over F65537. A tier is its cell, codeword, and
+//! bench: i128 challenges, a Montgomery field over four u64 limbs,
+//! Miller-Rabin, IPRS over F7340033. A tier is its cell, codeword, and
 //! combination-ring types; binary columns keep i64 codewords at every
 //! width, since bits never hold big values.
+//!
+//! The NTT modulus is where we leave the paper's own instantiation, which
+//! benchmarks over F65537 (ePrint 2026/855, section 2). `IprsCode::new`
+//! refuses a codeword at or past the modulus, and a codeword is
+//! `row_len * REP_FACTOR`, so F65537 caps `row_len` at 8192. That binds:
+//! `balanced_row_len` reaches for roughly `16 * sqrt(poly_size)`, which
+//! passes 8192 at about a million trace rows. F7340033 moves the ceiling
+//! to 917504 and costs nothing we have measured.
 
 use crypto_bigint::U64;
 use crypto_primitives::{

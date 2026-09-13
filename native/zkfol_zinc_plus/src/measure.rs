@@ -19,6 +19,15 @@ use crate::{run, Payload};
 
 /// Prove `col0 + col1 = 0` over `2^num_vars` rows and report the proof size.
 fn measure(num_vars: usize, num_cols: usize) -> Result<(usize, f64, f64), String> {
+    measure_at(num_vars, num_cols, None)
+}
+
+/// As `measure`, but committing each polynomial as a `row_len`-wide matrix.
+fn measure_at(
+    num_vars: usize,
+    num_cols: usize,
+    row_len: Option<usize>,
+) -> Result<(usize, f64, f64), String> {
     let rows = 1usize << num_vars;
 
     *SPEC.lock().unwrap() = Some(Spec {
@@ -39,7 +48,7 @@ fn measure(num_vars: usize, num_cols: usize) -> Result<(usize, f64, f64), String
         columns.push(vec![0i64; rows]);
     }
 
-    let report = run(Payload::I64(columns), vec![], num_vars, 1, false)?;
+    let report = run(Payload::I64(columns), vec![], num_vars, 1, false, row_len)?;
     Ok((report.proof_bytes, report.prove_ms, report.verify_ms))
 }
 
@@ -70,4 +79,105 @@ fn proof_size_and_latency() {
         }
     }
     println!();
+}
+
+/// Sweep the Zip+ commitment aspect ratio at a fixed trace.
+///
+/// The pinned setup commits every polynomial as a single row of `poly_size`,
+/// so the proof carries a `combined_row` of `poly_size` wide-integer entries:
+/// linear in trace length. Splitting the same coefficients into
+/// `poly_size / row_len` rows shortens that vector and lengthens the
+/// `NUM_COLUMN_OPENINGS` column openings instead. This measures where the
+/// two meet.
+#[test]
+fn aspect_ratio_sweep() {
+    println!();
+    println!("backend: zinc-plus, cargo profile release");
+    for &(num_vars, num_cols) in &[(8usize, 8usize), (10, 8), (12, 8), (14, 8), (16, 8)] {
+        let poly_size = 1usize << num_vars;
+        println!();
+        println!("trace {} rows x {} cols (poly_size {})", poly_size, num_cols, poly_size);
+        println!(
+            "{:>9} {:>9} {:>14} {:>12} {:>12}",
+            "row_len", "num_rows", "proof_bytes", "prove_ms", "verify_ms"
+        );
+        let mut row_len = 64usize;
+        while row_len <= poly_size {
+            match measure_at(num_vars, num_cols, Some(row_len)) {
+                Ok((bytes, prove_ms, verify_ms)) => println!(
+                    "{:>9} {:>9} {:>14} {:>12.1} {:>12.1}",
+                    row_len, poly_size / row_len, bytes, prove_ms, verify_ms
+                ),
+                Err(e) => println!("{:>9} {:>9}   FAILED: {}", row_len, poly_size / row_len, e),
+            }
+            row_len *= 2;
+        }
+    }
+    println!();
+}
+
+/// Every cell width proves and verifies at the shape `balanced_row_len` picks.
+///
+/// `measure` only ever exercises the i64 tier; the wide tiers reach the same
+/// setup through `run`, so they need a statement of their own to stand behind
+/// the default shape.
+#[test]
+fn every_tier_verifies_at_the_default_shape() {
+    const NUM_VARS: usize = 10;
+    const COLS: usize = 4;
+    let rows = 1usize << NUM_VARS;
+
+    // col0 - col1 = 0, both columns counting up so no cell is negative.
+    *SPEC.lock().unwrap() = Some(Spec {
+        num_cols: COLS,
+        num_public: 1,
+        bin_cols: 0,
+        shifts: vec![],
+        program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
+        lookups: vec![],
+        reads: vec![],
+    });
+
+    let payload = |tier: &str| match tier {
+        "i64" => Payload::I64(counting(rows, COLS, |i| i as i64, 0)),
+        "int768" => Payload::Big(counting(rows, COLS, limb(12), vec![0; 12])),
+        _ => Payload::Huge(counting(rows, COLS, limb(110), vec![0; 110])),
+    };
+
+    println!();
+    for tier in ["i64", "int768", "int7040"] {
+        let chosen = run(payload(tier), vec![], NUM_VARS, 1, false, None)
+            .unwrap_or_else(|e| panic!("{tier} tier: {e}"));
+        println!(
+            "{:>8}  default shape: {:>8} bytes, prove {:>6.1} ms, verify {:>5.1} ms",
+            tier, chosen.proof_bytes, chosen.prove_ms, chosen.verify_ms
+        );
+        let mut row_len = 64usize;
+        while row_len <= rows {
+            let at = run(payload(tier), vec![], NUM_VARS, 1, false, Some(row_len))
+                .map(|r| r.proof_bytes.to_string())
+                .unwrap_or_else(|e| format!("FAILED: {e}"));
+            let mark = if at == chosen.proof_bytes.to_string() { "  <- chosen" } else { "" };
+            println!("{:>8}  row_len {:>6}: {:>8}{}", "", row_len, at, mark);
+            row_len *= 2;
+        }
+    }
+    println!();
+}
+
+/// Two columns counting up and the rest zero, at whatever cell the tier takes.
+fn counting<C: Clone>(rows: usize, cols: usize, cell: impl Fn(usize) -> C, zero: C) -> Vec<Vec<C>> {
+    let up: Vec<C> = (0..rows).map(cell).collect();
+    let mut columns = vec![up.clone(), up];
+    columns.resize(cols, vec![zero; rows]);
+    columns
+}
+
+/// The little-endian limb spelling of a small non-negative number.
+fn limb(width: usize) -> impl Fn(usize) -> Vec<u64> {
+    move |i| {
+        let mut cell = vec![0u64; width];
+        cell[0] = i as u64;
+        cell
+    }
 }

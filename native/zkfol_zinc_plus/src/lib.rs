@@ -172,7 +172,7 @@ fn verdict(job: Job) {
     *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(job.spec);
 
     let verdict = catch_unwind(AssertUnwindSafe(|| {
-        run(job.payload, job.bins, job.num_vars, num_public, job.tamper)
+        run(job.payload, job.bins, job.num_vars, num_public, job.tamper, None)
     }))
     .unwrap_or_else(|_| Err("the prover panicked".to_string()));
 
@@ -255,16 +255,19 @@ fn run(
     num_vars: usize,
     public: usize,
     tamper: bool,
+    row_len: Option<usize>,
 ) -> Result<Report, String> {
     match payload {
         Payload::I64(columns) => {
+            let cols = columns.len();
             let trace = runtime::trace(columns, bins, num_vars);
-            let pp = setup_pp(num_vars)?;
+            let pp = setup_pp(num_vars, cols, row_len)?;
             prove_verify!(Cfg, i64, pp, trace, num_vars, public, tamper, BACKEND.to_string())
         }
         Payload::Big(columns) => {
+            let cols = columns.len();
             let trace = runtime::limb_trace::<12>(columns, bins, num_vars);
-            let pp = setup_big_pp(num_vars)?;
+            let pp = setup_big_pp(num_vars, cols, row_len)?;
             prove_verify!(
                 BigCfg,
                 BigInt,
@@ -277,8 +280,9 @@ fn run(
             )
         }
         Payload::Huge(columns) => {
+            let cols = columns.len();
             let trace = runtime::limb_trace::<110>(columns, bins, num_vars);
-            let pp = setup_huge_pp(num_vars)?;
+            let pp = setup_huge_pp(num_vars, cols, row_len)?;
             prove_verify!(
                 HugeCfg,
                 HugeInt,

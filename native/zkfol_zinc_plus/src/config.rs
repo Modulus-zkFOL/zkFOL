@@ -34,6 +34,8 @@ const INT_LIMBS: usize = U64::LIMBS;
 pub const FIELD_LIMBS: usize = U64::LIMBS * 4;
 /// Repetition factor for the linear code, an inverse rate.
 const REP_FACTOR: usize = 8;
+/// Columns each opening samples, the PCS soundness parameter.
+pub const COLUMN_OPENINGS: usize = 100;
 /// Prover-side self-checks, off in earnest runs as in the upstream bench.
 pub const PERFORM_CHECKS: bool = zinc_utils::UNCHECKED;
 
@@ -59,7 +61,7 @@ macro_rules! tier {
         pub struct $binary;
 
         impl ZipTypes for $binary {
-            const NUM_COLUMN_OPENINGS: usize = 100;
+            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
             type Eval = BinaryPoly<D>;
             type Cw = DensePolynomial<i64, D>;
             type Fmod = Fmod;
@@ -78,7 +80,7 @@ macro_rules! tier {
         pub struct $arbitrary;
 
         impl ZipTypes for $arbitrary {
-            const NUM_COLUMN_OPENINGS: usize = 100;
+            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
             type Eval = DensePolynomial<$int, D>;
             type Cw = DensePolynomial<$cw, D>;
             type Fmod = Fmod;
@@ -97,7 +99,7 @@ macro_rules! tier {
         pub struct $int_cfg;
 
         impl ZipTypes for $int_cfg {
-            const NUM_COLUMN_OPENINGS: usize = 100;
+            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
             type Eval = $int;
             type Cw = $cw;
             type Fmod = Fmod;
@@ -143,18 +145,30 @@ macro_rules! tier {
             >,
         );
 
-        /// Public parameters: row size equal to poly size, flat single-row matrices.
-        /// The optimal-depth heuristic wants 8^depth | rows; traces under
-        /// 64 rows sit below that grain, so they take the deepest depth
-        /// that divides.
-        pub fn $setup(num_vars: usize) -> Result<$pp, String> {
+        /// Public parameters at the commitment shape `balanced_row_len` picks,
+        /// or at a caller's own `row_len`. The optimal-depth heuristic wants
+        /// 8^depth | rows; traces under 64 rows sit below that grain, so they
+        /// take the deepest depth that divides.
+        pub fn $setup(
+            num_vars: usize,
+            cols: usize,
+            row_len: Option<usize>,
+        ) -> Result<$pp, String> {
             let poly_size = 1 << num_vars;
+            let row_len = row_len.unwrap_or_else(|| {
+                balanced_row_len(
+                    poly_size,
+                    cols,
+                    std::mem::size_of::<$cw>(),
+                    std::mem::size_of::<$comb>(),
+                )
+            });
 
             // One block per tuple slot, each inferring its own code type.
             macro_rules! code {
                 () => {
-                    IprsCode::new_with_optimal_depth(poly_size)
-                        .or_else(|_| IprsCode::new(poly_size, num_vars / 3))
+                    IprsCode::new_with_optimal_depth(row_len)
+                        .or_else(|_| IprsCode::new(row_len, num_vars / 3))
                         .map_err(|e| format!("code setup: {e:?}"))?
                 };
             }
@@ -206,3 +220,20 @@ tier!(
     HugeCw,
     HugeCombR
 );
+
+/// The commitment shape that minimises proof size.
+///
+/// A Zip+ proof carries one combined row of `row_len` `CombR` entries and
+/// `COLUMN_OPENINGS` column openings of `poly_size / row_len` `Cw` entries
+/// per committed column. Those two terms trade against each other and their
+/// sum is least at the geometric mean. The radix-8 code takes powers of two,
+/// and the wider of the two neighbours is the wrong side of the minimum, so
+/// round down. Traces of under 64 cells have no shape to choose.
+fn balanced_row_len(poly_size: usize, cols: usize, cw: usize, comb: usize) -> usize {
+    if poly_size < 64 {
+        return poly_size;
+    }
+    let ideal = (COLUMN_OPENINGS * poly_size * cols.max(1) * cw) / comb;
+    let floor = 1 << ideal.isqrt().max(1).ilog2();
+    floor.clamp(64, poly_size)
+}

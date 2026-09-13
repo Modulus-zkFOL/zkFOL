@@ -111,6 +111,48 @@ ensure in advance that the encoding will not overflow"). Worth reporting
 upstream. The balanced shape stays well clear of it, but nothing in the
 pinned code stops a caller walking into it.
 
+### 0.5.0 made real proofs about 40% bigger, and the synthetic ones did not move
+
+Measured after merging zkFOL 0.5.0, which moves the zinc-plus pin from `b87cbc7`
+to `66776a3` (the head of `mariari/pointer-query`).
+
+The synthetic traces in `measure.rs` are almost unchanged: every one is exactly
+five bytes larger, and the compression ratios hold to three figures. Real
+predicates are a different story:
+
+| predicate | 0.4.0 | 0.5.0 | change | program steps |
+|---|---:|---:|---:|---|
+| `power(8)` | 40916 | 55932 | **+37%** | 179 to 175 |
+| `fibonacci(8)` | 35340 | 52452 | **+48%** | 187 to 167 |
+| `hop(16)` | 112886 | 161291 | **+43%** | 231 to 251 |
+
+Two of the three got *shorter* in program steps and still grew by nearly half,
+so this is not the predicates doing more work. It is the compiler emitting a
+different trace shape. 0.5.0's `Spec` drops `bin_cols` and `lookups` and gains
+`word_lookups`, `selected` and `point_ties`, which is new structure the proof
+has to carry. The synthetic benchmark uses none of it, which is exactly why it
+did not move and why it is no longer a proxy for anything.
+
+**The consequence for Modulus is a threshold, not a percentage.** Ergo's input
+proof field holds 65535 bytes, and compression measured between 2.40x and 2.91x
+depending on shape. So:
+
+| predicate | raw | compression needed to fit |
+|---|---:|---:|
+| `power(8)` | 55932 | 0.85x, fits uncompressed |
+| `fibonacci(8)` | 52452 | 0.80x, fits uncompressed |
+| `hop(16)` | 161291 | **2.46x** |
+
+`hop(16)` now needs 2.46x against a measured band whose bottom is 2.40x. On
+0.4.0 it needed 1.72x and had room to spare. The largest predicate we can
+actually run has gone from comfortably inside the field to sitting on the edge
+of it, and which side it lands depends on the shape of the individual proof.
+
+That reopens the question compression closed. Version 2, proofs carried in the
+block's `BlockProofs` section, was deferred on the evidence that everything fit
+inline. For `hop` that evidence no longer holds. The register entry deferring it
+should be read against this table.
+
 ### What it does for the predicates we actually run
 
 Nothing, and that is the honest headline. `balanced_row_len` picks the same

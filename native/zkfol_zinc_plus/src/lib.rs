@@ -18,6 +18,8 @@ use rustler::types::atom::{error, ok};
 use rustler::{Encoder, Env, LocalPid, NifStruct, NifTaggedEnum, OwnedEnv};
 use zinc_protocol::ZincPlusPiop;
 use zinc_transcript::traits::Transcribable;
+#[cfg(test)]
+use zinc_transcript::traits::GenTranscribable;
 use zinc_uair::{ideal::DegreeOneIdeal, ideal_collector::IdealOrZero, Uair};
 
 use config::{
@@ -205,6 +207,14 @@ macro_rules! prove_verify {
         .map_err(|e| format!("prover failed: {e:?}"))?;
         let prove_ms = started.elapsed().as_secs_f64() * 1000.0;
         let proof_bytes = proof.get_num_bytes();
+
+        // The measurement harness needs the bytes themselves, not just a count.
+        #[cfg(test)]
+        {
+            let mut serialized = vec![0u8; proof_bytes];
+            proof.write_transcription_bytes_exact(&mut serialized);
+            *crate::measure::LAST_PROOF.lock().unwrap() = serialized;
+        }
 
         // The rejection experiment: bend one looked-up chunk lift, the
         // committed bit pattern's representative, and demand refusal.

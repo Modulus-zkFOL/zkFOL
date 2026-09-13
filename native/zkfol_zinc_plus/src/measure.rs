@@ -14,8 +14,14 @@
 //! Run with:
 //!   cargo test --release -- --nocapture --test-threads=1 measure
 
+use std::sync::Mutex;
+
 use crate::runtime::{Op, Spec, SPEC};
 use crate::{run, Payload};
+
+/// The serialized bytes of the last proof produced, for measuring what they
+/// compress to. Written by the `prove_verify!` macro under `cfg(test)`.
+pub static LAST_PROOF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// Prove `col0 + col1 = 0` over `2^num_vars` rows and report the proof size.
 fn measure(num_vars: usize, num_cols: usize) -> Result<(usize, f64, f64), String> {
@@ -180,4 +186,54 @@ fn limb(width: usize) -> impl Fn(usize) -> Vec<u64> {
         cell[0] = i as u64;
         cell
     }
+}
+
+/// What a proof compresses to.
+///
+/// The Zinc+ paper (ePrint 2026/855, Table 4) reports every proof size
+/// compressed, and puts the ratio at about 2x with zstd-3. Modulus cares
+/// because Ergo's input proof field tops out at 65535 bytes, so the ratio
+/// decides whether a proof rides in the transaction or has to travel in the
+/// block's proofs section. zstd is not installed here; gzip and xz are, and
+/// both bracket zstd-3.
+#[test]
+fn how_far_a_proof_compresses() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    fn squeeze(tool: &str, args: &[&str], bytes: &[u8]) -> Option<usize> {
+        let mut child = Command::new(tool)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        child.stdin.take()?.write_all(bytes).ok()?;
+        Some(child.wait_with_output().ok()?.stdout.len())
+    }
+
+    println!();
+    println!(
+        "{:>9} {:>7} {:>12} {:>12} {:>7} {:>12} {:>7}",
+        "num_vars", "cols", "raw", "gzip -6", "ratio", "xz -6", "ratio"
+    );
+    for &(num_vars, num_cols) in &[(8usize, 4usize), (10, 4), (12, 8)] {
+        measure(num_vars, num_cols).expect("prove");
+        let raw = LAST_PROOF.lock().unwrap().clone();
+        assert!(!raw.is_empty(), "the macro did not capture the proof");
+        let gz = squeeze("gzip", &["-6", "-c"], &raw).unwrap_or(0);
+        let xz = squeeze("xz", &["-6", "-c"], &raw).unwrap_or(0);
+        println!(
+            "{:>9} {:>7} {:>12} {:>12} {:>6.2}x {:>12} {:>6.2}x",
+            num_vars,
+            num_cols,
+            raw.len(),
+            gz,
+            raw.len() as f64 / gz.max(1) as f64,
+            xz,
+            raw.len() as f64 / xz.max(1) as f64
+        );
+    }
+    println!();
 }

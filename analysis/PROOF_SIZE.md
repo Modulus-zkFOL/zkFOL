@@ -106,7 +106,48 @@ from roughly 1024 rows upward, and it is what stops the commitment refusing
 outright above 16384. Identical bytes are also the evidence that it is not a
 regression on the small end.
 
+## 2b. Proofs compress by about 2.5x
+
+The Zinc+ paper (ePrint 2026/855, Table 4) reports every proof size compressed
+and puts the ratio at roughly 2x with zstd-3. It holds here, and a little
+better, because zstd is not installed on this host and both available
+compressors are stronger than zstd-3:
+
+| trace | cols | raw | gzip -6 | ratio | xz -6 | ratio |
+|------:|-----:|----:|--------:|------:|------:|------:|
+|   256 |    4 |  52144 | 20870 | 2.50x | 20260 | 2.57x |
+|  1024 |    4 |  71544 | 29794 | 2.40x | 28252 | 2.53x |
+|  4096 |    8 | 140880 | 51946 | 2.71x | 48460 | 2.91x |
+
+That a Ligero-style proof compresses this well is not a surprise: most of its
+bulk is the combined row and the opened columns, integers whose high limbs are
+mostly zero at the widths we use.
+
+It matters for Modulus more than for Zinc+. Ergo's input proof field tops out
+at 65535 bytes, and raw, a 1024-row trace already exceeds it. Compressed, every
+shape measured here fits, including the 4096-row one. Compression alone moves
+the block's proofs section from a necessity to an optimisation for the large
+end.
+
+There is a trap in taking it, and it is worth stating before anyone builds on
+this. If the wire format carries compressed bytes and the node prices a spend
+by the length of what it received, a highly compressible proof buys cheap
+admission and expensive verification, which is a zip bomb with extra steps.
+Pricing has to follow the decompressed length, under a hard cap checked during
+decompression, or the format has to stay raw and compression has to live in
+transport where consensus never sees it. That is a consensus format decision,
+not an implementation detail.
+
 ## 3. Remaining levers, largest first
+
+0. **The authors say the same thing, and name their fix.** ePrint 2026/855,
+   section 2: "The large proof size is due in part to our choice of PCS/IOPP,
+   which is based on the Brakedown/Ligero approach, known for large proof
+   sizes. Ongoing work of ours is to design an IOPP based on WHIR and similar
+   schemes, which produce smaller proofs." Their own Table 4 puts the PCS at
+   162 KB of a 198 KB proof, 82%, which is the same split measured here. So the
+   large win is upstream and already someone's project; the levers below are
+   what is available without waiting for it.
 
 1. **Merkle paths are not batched.** `open_merkle_trees_for_column_inner`
    calls `MerkleTree::prove(column_idx)` once per opening and writes each

@@ -89,13 +89,24 @@ defmodule Zkfol.Uair do
   def num_vars(%__MODULE__{len: len}), do: num_vars(len)
   def num_vars(len) when is_integer(len), do: max(ceil_log2(len + 1), 3)
 
-  @doc "I am the UAIR of the statement: columns, claimed rows first, shifts, program."
-  @spec emit(Ast.pred(), Interpretation.t(), [Interpretation.claim()]) ::
+  @doc """
+  I am the UAIR of the statement: columns, claimed rows first, shifts, program.
+
+  `declared` is the trace length the statement stands for. Everything a verifier is
+  handed follows from the predicate and that length together: at one length two
+  witnesses of a predicate emit the same shifts, program, lookups and ties, and
+  differ only in cells. A witness standing at another length is refused rather than
+  sized to, because sizing to it hands whoever holds the witness the choice of which
+  statement was proved. `nil` takes the witness's own length, which is what a prover
+  answering to nobody wants.
+  """
+  @spec emit(Ast.pred(), Interpretation.t(), [Interpretation.claim()], pos_integer() | nil) ::
           {:ok, t()} | {:error, Refusal.t()}
-  def emit(pred, witness, claims \\ []) do
+  def emit(pred, witness, claims \\ [], declared \\ nil) do
     public = claims |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
-    with :ok <- models(pred, witness),
+    with :ok <- stands(witness, declared),
+         :ok <- models(pred, witness),
          {pred, witness} = materialized(pred, witness),
          len = Interpretation.len(witness),
          num_vars = num_vars(len),
@@ -155,6 +166,18 @@ defmodule Zkfol.Uair do
              end
          }}
       end
+    end
+  end
+
+  # A witness of another length answers another statement, so it is refused rather
+  # than sized to: the length is the statement's to declare, not the witness's to say.
+  @spec stands(Interpretation.t(), pos_integer() | nil) :: :ok | {:error, Refusal.t()}
+  defp stands(_witness, nil), do: :ok
+
+  defp stands(witness, declared) do
+    case Interpretation.len(witness) do
+      ^declared -> :ok
+      stood -> {:error, {:witness_length_not_declared, %{declared: declared, witness: stood}}}
     end
   end
 

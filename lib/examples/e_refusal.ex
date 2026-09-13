@@ -65,6 +65,7 @@ defmodule Examples.ERefusal do
       {:unresolved_within_budget, %{reductions: 100_000}},
       {:value_exceeds_cell, %{value: Integer.pow(2, 7040)}},
       {:verifier_rejected, %{said: "verifier failed: ProofRejected"}},
+      {:witness_length_not_declared, %{declared: 16, witness: 5}},
       {:witness_unsatisfies_schedule, %{column: 3}},
       {:witness_value_negative, %{value: -1}}
     ]

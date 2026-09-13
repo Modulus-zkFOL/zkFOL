@@ -356,6 +356,59 @@ defmodule Examples.EUair do
     end
   end
 
+  @doc """
+  I am the spec held to the statement rather than to the witness. What the prover is
+  handed, cells apart, is the predicate's and the declared length's together: two
+  witnesses of one predicate at one length emit the same shifts, program, lookups,
+  ties and reads, and differ only in cells. A witness standing at another length is
+  refused, because sizing to it would hand whoever holds the witness the choice of
+  which statement was proved.
+
+  Determinism is half the story, and the half that bites is the other one. `hop(5)`
+  and `hop(16)` share a spec exactly, so a spec is not what tells them apart: their
+  difference is a cell, and a cell is committed, which is to say the prover's. Only
+  a claim lifts it into a public column, which the verifier holds in the clear and
+  absorbs into the transcript itself. So a box meaning `hop(16)` is answered by the
+  spec plus the claim, never by the spec alone.
+  """
+  @spec spec_belongs_to_the_statement() :: [Uair.t()]
+  example spec_belongs_to_the_statement do
+    hopped = fn n ->
+      {:ok, statement, _trace} =
+        Pipeline.run(Pipeline.default(), %Statement{rels: [EAl.hop_rel()], args: [n]})
+
+      {Statement.pred(statement), Statement.witness(statement)}
+    end
+
+    {pred, five} = hopped.(5)
+    {again, sixteen} = hopped.(16)
+
+    assert again == pred
+    assert Interpretation.len(five) == 2 and Interpretation.len(sixteen) == 2
+
+    {:ok, a} = Uair.emit(pred, five, [], 2)
+    {:ok, b} = Uair.emit(pred, sixteen, [], 2)
+
+    assert spec(a) == spec(b)
+    assert a.columns != b.columns
+
+    assert {:error, {:witness_length_not_declared, %{declared: 3, witness: 2}}} =
+             Uair.emit(pred, five, [], 3)
+
+    # One spec, two statements: what tells them apart has to be a claim, or nothing
+    # a verifier holds does. Claimed, `n` heads a public column read in the clear.
+    {:ok, claimed_five} = Uair.emit(pred, five, [{"n", 1, 2}], 2)
+    {:ok, claimed_sixteen} = Uair.emit(pred, sixteen, [{"n", 1, 2}], 2)
+
+    assert spec(claimed_five) == spec(claimed_sixteen)
+    assert claimed_five.num_public == 1
+    assert claimed_five.claims == [{"n", 5}] and claimed_sixteen.claims == [{"n", 16}]
+    assert hd(claimed_five.columns) == [5 | List.duplicate(1, 7)]
+    assert hd(claimed_sixteen.columns) == [16 | List.duplicate(1, 7)]
+
+    [claimed_five, claimed_sixteen]
+  end
+
   ############################################################
   #                   Private Implementation                 #
   ############################################################
@@ -397,6 +450,23 @@ defmodule Examples.EUair do
 
   # Every term the predicate obliges as a natural, each once. One naming a cell names
   # the row its lookup must land on; one over an expression is materialized onto a row
+  # Everything of an emission that crosses to the prover, cells apart: the shape a
+  # verifier is handed. `len` is not among it, so it is not compared here.
+  @spec spec(Uair.t()) :: map()
+  defp spec(uair) do
+    uair
+    |> Map.take([
+      :num_public,
+      :shifts,
+      :program,
+      :word_lookups,
+      :selected_lookups,
+      :point_ties,
+      :mode
+    ])
+    |> Map.merge(%{num_cols: Uair.num_cols(uair), num_vars: Uair.num_vars(uair)})
+  end
+
   # of its own, which only the emission knows.
   @spec naturals(Ast.pred()) :: [Ast.term_t()]
   defp naturals(pred) do

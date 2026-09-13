@@ -38,11 +38,17 @@ defmodule Zkfol.Prover do
   @spec start_link(term()) :: GenServer.on_start()
   def start_link(_opts), do: GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
 
-  @doc "I emit and prove `pred` on `witness`; `opts` takes `:name`, `:basedon`, `:claims`."
+  @doc """
+  I emit and prove `pred` on `witness`; `opts` takes `:name`, `:basedon`, `:claims`, `:len`.
+
+  `:len` declares the trace length the statement stands for, and a witness of another
+  length is refused. Without it the witness's own length is taken.
+  """
   @spec prove(Ast.pred(), Interpretation.t(), keyword()) ::
           {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
   def prove(pred, witness, opts \\ []) do
-    with {:ok, uair} <- Uair.emit(pred, witness, Keyword.get(opts, :claims, [])) do
+    with {:ok, uair} <-
+           Uair.emit(pred, witness, Keyword.get(opts, :claims, []), Keyword.get(opts, :len)) do
       prove_uair(uair, opts)
     end
   end

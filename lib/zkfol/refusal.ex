@@ -192,6 +192,11 @@ defmodule Zkfol.Refusal do
   defp said({:constant_exceeds_cell, %{constant: k}}),
     do: {:out_of_range, "predicate constant #{k} does not fit the program's i64 cells"}
 
+  defp said({:witness_length_not_declared, %{declared: declared, witness: stood}}),
+    do:
+      {:out_of_range,
+       "the statement declares a trace of #{declared} columns; the witness stands #{stood}"}
+
   defp said({:witness_unsatisfies_schedule, %{column: x}}),
     do: {:false_statement, "the witness does not satisfy the scheduled statement at column #{x}"}
 

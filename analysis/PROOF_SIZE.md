@@ -149,14 +149,45 @@ not an implementation detail.
    large win is upstream and already someone's project; the levers below are
    what is available without waiting for it.
 
-1. **Merkle paths are not batched.** `open_merkle_trees_for_column_inner`
-   calls `MerkleTree::prove(column_idx)` once per opening and writes each
-   sibling path whole, so 100 openings pay 100 independent paths into one
-   tree. Deduplicating the shared upper nodes (a standard multiproof) saves,
-   by direct simulation over 400 random draws of 100 leaves, a near constant
-   **~24 KB per proof** at every tree height from 2^9 to 2^17 leaves: the
-   collisions are concentrated in the bottom levels. On a 63 KB proof that is
-   38%. This is the largest single win left and it is an upstream change.
+1. **Merkle paths are not batched, and at our sizes they are most of the
+   proof.** `open_merkle_trees_for_column_inner` calls
+   `MerkleTree::prove(column_idx)` once per opening and writes each path
+   whole, so 100 openings pay 100 independent paths into one tree.
+
+   The wire cost is exact, from `PcsProverTranscript::write_merkle_proof`:
+   each path is `leaf_index`, `leaf_count` and a sibling count as `u64`, then
+   `h` blake3 hashes, so `3*8 + 32h` bytes, times `COLUMN_OPENINGS`. Against
+   the measured totals at the balanced shape:
+
+   | trace rows | h | Merkle bytes | measured proof | Merkle share |
+   |-----------:|--:|-------------:|---------------:|-------------:|
+   |        256 | 11 |        37600 |          63168 |     **60%** |
+   |       1024 | 12 |        40800 |          90248 |         45% |
+   |       4096 | 13 |        44000 |         140880 |         31% |
+   |      16384 | 14 |        47200 |         238616 |         20% |
+   |      65536 | 15 |        50400 |         430560 |         12% |
+
+   A standard multiproof writes the union of the sibling nodes once, and drops
+   the per-path headers with them. Simulated over 600 random draws of 100
+   leaves at each height:
+
+   | trace rows | now | batched | saved | of Merkle | of proof | new total |
+   |-----------:|----:|--------:|------:|----------:|---------:|----------:|
+   |        256 | 37600 | 12184 | 25416 | 68% | **40%** | 37752 |
+   |       1024 | 40800 | 15256 | 25544 | 63% | 28% | 64704 |
+   |       4096 | 44000 | 18392 | 25608 | 58% | 18% | 115272 |
+   |      16384 | 47200 | 21560 | 25640 | 54% | 11% | 212976 |
+   |      65536 | 50400 | 24760 | 25640 | 51% | 6% | 404920 |
+
+   The saving is near constant at about 25.5 KB because the collisions are
+   concentrated in the bottom levels, which is also why it is worth most on
+   the small traces Modulus actually runs: 40% of a 256-row proof.
+
+   It is not a local optimisation. Both `open_merkle_trees_for_column_inner`
+   and its verifier counterpart write and read paths inline per column, so
+   batching changes the PCS transcript format and both sides have to move
+   together. That makes it an upstream change to
+   `NethermindEth/zinc-plus`, not a patch we can carry.
 
 2. **`CombR` looks over-provisioned at the i64 tier.** `CombR = Int<6>`, 384
    bits, holds a combination of at most `num_rows` i64 cells against i128

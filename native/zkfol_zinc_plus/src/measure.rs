@@ -39,10 +39,11 @@ fn measure_at(
     *SPEC.lock().unwrap() = Some(Spec {
         num_cols,
         num_public: 1,
-        bin_cols: 0,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Add],
-        lookups: vec![],
+        word_lookups: vec![],
+        selected: vec![],
+        point_ties: vec![],
         reads: vec![],
     });
 
@@ -54,7 +55,7 @@ fn measure_at(
         columns.push(vec![0i64; rows]);
     }
 
-    let report = run(Payload::I64(columns), vec![], num_vars, 1, false, row_len)?;
+    let report = run(Payload::I64(columns), num_vars, 1, row_len)?;
     Ok((report.proof_bytes, report.prove_ms, report.verify_ms))
 }
 
@@ -139,10 +140,11 @@ fn every_tier_verifies_at_the_default_shape() {
     *SPEC.lock().unwrap() = Some(Spec {
         num_cols: COLS,
         num_public: 1,
-        bin_cols: 0,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
-        lookups: vec![],
+        word_lookups: vec![],
+        selected: vec![],
+        point_ties: vec![],
         reads: vec![],
     });
 
@@ -154,7 +156,7 @@ fn every_tier_verifies_at_the_default_shape() {
 
     println!();
     for tier in ["i64", "int768", "int7040"] {
-        let chosen = run(payload(tier), vec![], NUM_VARS, 1, false, None)
+        let chosen = run(payload(tier), NUM_VARS, 1, None)
             .unwrap_or_else(|e| panic!("{tier} tier: {e}"));
         println!(
             "{:>8}  default shape: {:>8} bytes, prove {:>6.1} ms, verify {:>5.1} ms",
@@ -162,7 +164,7 @@ fn every_tier_verifies_at_the_default_shape() {
         );
         let mut row_len = 64usize;
         while row_len <= rows {
-            let at = run(payload(tier), vec![], NUM_VARS, 1, false, Some(row_len))
+            let at = run(payload(tier), NUM_VARS, 1, Some(row_len))
                 .map(|r| r.proof_bytes.to_string())
                 .unwrap_or_else(|e| format!("FAILED: {e}"));
             let mark = if at == chosen.proof_bytes.to_string() { "  <- chosen" } else { "" };
@@ -280,10 +282,11 @@ fn where_the_encoder_stops_at_each_cell_width() {
     *SPEC.lock().unwrap() = Some(Spec {
         num_cols: COLS,
         num_public: 1,
-        bin_cols: 0,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
-        lookups: vec![],
+        word_lookups: vec![],
+        selected: vec![],
+        point_ties: vec![],
         reads: vec![],
     });
 
@@ -303,7 +306,7 @@ fn where_the_encoder_stops_at_each_cell_width() {
                 _ => Payload::Huge(counting(rows, COLS, limb(110), vec![0; 110])),
             };
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                run(payload(), vec![], NUM_VARS, 1, false, Some(row_len))
+                run(payload(), NUM_VARS, 1, Some(row_len))
             }));
             match outcome {
                 Ok(Ok(_)) => widest = row_len,

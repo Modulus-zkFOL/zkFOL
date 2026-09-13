@@ -1,16 +1,7 @@
 defmodule Zkfol.Log do
   @moduledoc """
-  I am the command log: the only essential state of the system, an
-  append-only mnesia table living with the node.
-
-  Following Schueler's Update Reconsidered, events are immutable and
-  union is the only operation on them: `push/2` is the one write, and
-  it returns the event's id. What you hold is only ever `snapshot/0`, a
-  value; every read is a pure function of one. The table is created
-  once at boot (`Zkfol.Application`), so no write carries its own setup.
-
-  A journaled pipeline act leaves a `Ran`: a receipt
-  of ids whose trail is a query and whose stages are pure re-runs.
+  I am the session's log: what ran and what came of it, an append-only mnesia table in
+  ram. Events are immutable, `push/2` the one write, every read a function of `snapshot/0`.
   """
 
   use TypedStruct
@@ -31,9 +22,8 @@ defmodule Zkfol.Log do
     field(:events, [Event.t()], default: [])
   end
 
-  # A ram-copies ordered_set: ids stay ascending for last/1, and the
-  # table shares the node's lifetime. Starting mnesia is idempotent.
-  @doc "I create the log's table if it is not there yet. The application calls me at boot."
+  # An ordered_set so ids stay ascending for last/1.
+  @doc "I create the log's table if it is not there yet."
   @spec setup() :: :ok
   def setup do
     :ok = :mnesia.start()
@@ -48,10 +38,7 @@ defmodule Zkfol.Log do
     end
   end
 
-  @doc """
-  I append an event to the table and return its id. `basedon` names the
-  event id whose image the caller was looking at; I never inspect it.
-  """
+  @doc "I append an event based on `basedon` and return its id."
   @spec push(term(), pos_integer() | nil) :: pos_integer()
   def push(body, basedon \\ nil) do
     {:atomic, event} =
@@ -87,6 +74,15 @@ defmodule Zkfol.Log do
     %__MODULE__{events: Enum.sort_by(events, & &1.id, :desc)}
   end
 
+  @doc "I am the body of event `id`; nil when the log holds no such event."
+  @spec body(t(), pos_integer()) :: term() | nil
+  def body(%__MODULE__{events: events}, id) do
+    Enum.find_value(events, fn
+      %Event{id: ^id, body: body} -> body
+      _event -> nil
+    end)
+  end
+
   @doc "I am event `id` and everything transitively based on it, oldest first."
   @spec thread(t(), pos_integer()) :: [Event.t()]
   def thread(log, id), do: descend(log, MapSet.new([id]))
@@ -106,8 +102,19 @@ defmodule Zkfol.Log do
     end)
   end
 
-  # Oldest to newest, an event joins the thread when it is a root or is
-  # based on one already in it; its own id then becomes a root too.
+  @doc "I am the first refusal on `ran`'s trail, nil where none stopped it."
+  @spec refusal(t(), Ran.t()) :: Zkfol.Refusal.t() | nil
+  def refusal(log, %Ran{defined: defined}),
+    do: log |> thread(defined) |> Enum.flat_map(&refusals/1) |> List.first()
+
+  @spec refusals(Event.t()) :: [Zkfol.Refusal.t()]
+  defp refusals(%Event{body: {:piped, verdicts}}),
+    do: for({_pass, {:errors, refusal}} <- verdicts, do: refusal)
+
+  defp refusals(%Event{body: {:refused, refusal}}), do: [refusal]
+  defp refusals(%Event{body: {:prove_failed, refusal}}), do: [refusal]
+  defp refusals(_event), do: []
+
   @spec descend(t(), MapSet.t()) :: [Event.t()]
   defp descend(%__MODULE__{events: events}, roots) do
     events

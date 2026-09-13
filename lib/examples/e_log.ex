@@ -1,10 +1,5 @@
 defmodule Examples.ELog do
-  @moduledoc """
-  I show the reads the journal affords over the ambient log: the
-  thread of a proof from its intent to the report observed, and the
-  prover boundary keeping its debts. I journal by hand or let the
-  front door do it; every read is a pure function of a snapshot.
-  """
+  @moduledoc "I am the journal's evidence: every read a pure function of a snapshot."
 
   use ExExample
 
@@ -18,13 +13,17 @@ defmodule Examples.ELog do
 
   @spec journaled_proving() :: Log.Ran.t()
   example journaled_proving do
-    ran = Zkfol.compile(%Statement{rels: [EUser.fib()], args: [8]}, name: :fibonacci)
+    source = %Statement{rels: [EUser.fib()], args: [8]}
+    ran = Zkfol.compile(source, name: :fibonacci, public: [:r])
     snap = Log.snapshot()
     assert %Prover.Report{} = report = Log.report(snap, ran)
 
-    # The trail runs from route through derivation and intent to observation.
+    assert report.claims == [{"kernel.r", EUser.fib(8)}, {"in", 1}]
+
     assert [
-             %Log.Event{body: {:define, :fibonacci, %Pipeline{}}},
+             %Log.Event{
+               body: {:define, :fibonacci, %Pipeline{}, [:r], %Log.Args{statement: ^source}}
+             },
              %Log.Event{body: {:al_solved, _derivation}},
              %Log.Event{body: {:piped, _verdicts}},
              %Log.Event{body: {:prove_requested, :fibonacci}},
@@ -34,7 +33,32 @@ defmodule Examples.ELog do
     ran
   end
 
-  # A verdict lingering from an abandoned wait is not this wait's.
+  @doc "The define carries the act whole, so its receipt runs it again."
+  @spec replayed_from_the_log() :: Log.Ran.t()
+  example replayed_from_the_log do
+    ran = journaled_proving()
+    assert Log.Ran.at(Log.snapshot(), ran.defined) == ran
+    again = Log.Ran.replay(ran)
+
+    assert again.defined > ran.defined
+    assert Log.Ran.stage(again, 0) == Log.Ran.stage(ran, 0)
+    assert %Prover.Report{} = Log.report(Log.snapshot(), again)
+    again
+  end
+
+  @doc "An act refused at its settle leaves the refusal on its trail: the story carries it."
+  @spec a_refused_act_journals_its_refusal() :: Zkfol.Refusal.t()
+  example a_refused_act_journals_its_refusal do
+    ran = Zkfol.compile(%Statement{rels: [EUser.fib()], args: [8]}, public: [:nope])
+    snap = Log.snapshot()
+
+    assert {:unbound_variable, %{variable: :nope}} = refusal = Log.refusal(snap, ran)
+    assert Log.Ran.story(snap, ran).failure == Zkfol.Refusal.message(refusal)
+    assert Log.report(snap, ran) == nil
+    refusal
+  end
+
+  @doc "A verdict lingering from an abandoned wait is not this wait's."
   @spec stale_verdicts_are_not_heard() :: Prover.Report.t()
   example stale_verdicts_are_not_heard do
     stale = %EventBroker.Event{
@@ -47,19 +71,17 @@ defmodule Examples.ELog do
     {:ok, report, _id} =
       Prover.prove(Statement.pred(EUser.fibonacci()), Statement.witness(EUser.fibonacci()))
 
-    # The stale body is a bare map; a verdict actually heard is a Report.
     assert %Prover.Report{} = report
     report
   end
 
+  @doc "I owe the prover a verdict by hand and then stop it, so the debt lands on the log."
   @spec a_dead_prover_settles_its_debts() :: Zkfol.Refusal.t()
   example a_dead_prover_settles_its_debts do
     intent = Log.push({:prove_requested, :doomed})
     filter = [%Prover.Settled{intent: intent}]
     EventBroker.subscribe_me(filter)
 
-    # Fault injection: owe the prover a verdict, then bring it down.
-    # The supervisor restarts it; the debt settles on the log first.
     :sys.replace_state(Prover, &Map.put(&1, 0, {intent, []}))
     GenServer.stop(Prover, :shutdown)
 

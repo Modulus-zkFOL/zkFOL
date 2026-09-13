@@ -4,7 +4,7 @@ defmodule Zkfol.MixProject do
   def project do
     [
       app: :zkfol,
-      version: "0.4.0",
+      version: "0.5.0",
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       dialyzer: [
@@ -27,8 +27,8 @@ defmodule Zkfol.MixProject do
       {:ex_example, "~> 0.1.2"},
       {:event_broker, "~> 1.1.1"},
       {:rustler, "~> 0.38.0", runtime: false},
-      {:gt_bridge, "~> 0.19.4", override: true},
-      {:al, git: "https://github.com/anoma/AL-Ex.git", branch: "mariari/al-0.2.1-preview"},
+      {:gt_bridge, "~> 0.20.1", override: true},
+      {:al, git: "https://github.com/anoma/AL-Ex.git", branch: "mariari/al-0.2.2-preview"},
       {:typed_struct, "~> 0.3"},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]

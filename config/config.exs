@@ -4,7 +4,6 @@ import Config
 config :al,
   packages: [
     AL.Package.Bootstrap,
-    AL.Package.Users,
     AL.Package.ElixirProcess,
     AL.Package.Mapset,
     AL.Package.Interval,
@@ -14,5 +13,6 @@ config :al,
 
 # Tests keep their own store, apart from a live node's log.
 if config_env() == :test do
+  System.put_env("AL_MNESIA_DISTRIBUTED", "false")
   config :al, mnesia_dir: ".mnesiastore-test/"
 end

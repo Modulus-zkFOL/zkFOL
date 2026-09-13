@@ -1,16 +1,6 @@
 defmodule Zkfol.Uair.Composed do
   @moduledoc """
-  I am Section 4's lowering and the mode it leaves behind. A pointer with
-  no schedule cannot become a shift, so `lower/4` spells it out in mu bit
-  rows, hands every deref through it a result row to read instead, and
-  constrains the bits to reconstruct the pointer on every branch. Every
-  row I add derives from the witness, so the oracle stays the judge.
-
-  `emitted/3` then names those rows in committed-column coordinates,
-  which is what zinc+'s pointer query binds. The bits spell the cube
-  index of the address, `len - a(x)`, so the committed columns'
-  reversed layout reads directly: result(x) = value at the spelled
-  position.
+  I am Section 4's lowering and the mode it leaves behind.
   """
 
   use TypedStruct
@@ -21,38 +11,39 @@ defmodule Zkfol.Uair.Composed do
   alias Zkfol.Interpretation
   alias Zkfol.Refusal
   alias Zkfol.Uair
+  alias Zkfol.Uair.Plain
 
   typedstruct enforce: true do
     field(:reads, [Uair.read()], default: [])
-    field(:lookups, [Uair.lookup()], default: [])
   end
 
-  @typedoc "What the lowering derived, or `:plain` when there was nothing to lower."
-  @type lowering ::
-          :plain
-          | %{
-              dynamic: [pos_integer()],
-              bits: %{pos_integer() => [pos_integer()]},
-              pairs: [{pos_integer(), pos_integer()}],
-              results: %{{pos_integer(), pos_integer()} => pos_integer()}
-            }
+  typedstruct module: Lowering do
+    @typedoc """
+    What the lowering derived: the dynamic pointer rows, the bit rows spelling each,
+    the deref pairs, and the row each pair's value lands on. Empty when there was
+    nothing to lower.
+    """
+    field(:dynamic, [pos_integer()], default: [])
+    field(:lower, %{pos_integer() => pos_integer()}, default: %{})
+    field(:bits, %{pos_integer() => [pos_integer()]}, default: %{})
+    field(:pairs, [{pos_integer(), pos_integer()}], default: [])
+    field(:results, %{{pos_integer(), pos_integer()} => pos_integer()}, default: %{})
+  end
 
-  @doc """
-  I lower every pointer `schedules` left unscheduled: mu bit rows apiece,
-  a result row per deref rewritten into the predicate, and the witness
-  extended to carry both.
-  """
-  @spec lower(Ast.pred(), %{pos_integer() => pos_integer()}, Interpretation.t(), pos_integer()) ::
-          {:ok, Ast.pred(), Interpretation.t(), lowering()} | {:error, Refusal.t()}
-  def lower(pred, schedules, witness, mu) do
-    case pred |> Ast.pointer_reads() |> Enum.reject(&is_map_key(schedules, &1)) do
+  @doc "I lower every pointer read: mu bit rows apiece, a result row per deref, on the witness."
+  @spec lower(Ast.pred(), Interpretation.t(), pos_integer()) ::
+          {:ok, Ast.pred(), Interpretation.t(), Lowering.t()} | {:error, Refusal.t()}
+  def lower(pred, witness, mu) do
+    case Ast.pointer_reads(pred) do
       [] ->
-        {:ok, pred, witness, :plain}
+        {:ok, pred, witness, %Lowering{}}
 
       dynamic ->
         pairs = Enum.filter(Ast.pointer_derefs(pred), fn {_i, j} -> j in dynamic end)
 
-        with :ok <- admits(pairs, witness) do
+        # The order is load-bearing: asking whether a row is confined reads it.
+        with :ok <- inside(pairs, witness),
+             :ok <- confined(pairs, witness) do
           arity = Interpretation.arity(witness)
 
           bits =
@@ -60,41 +51,48 @@ defmodule Zkfol.Uair.Composed do
             |> Enum.with_index()
             |> Map.new(fn {a, k} -> {a, Enum.map(1..mu, &(arity + k * mu + &1))} end)
 
-          results = pairs |> Enum.with_index(arity + length(dynamic) * mu + 1) |> Map.new()
+          lower = Map.new(Enum.with_index(dynamic, arity + length(dynamic) * mu + 1))
+          results = Map.new(Enum.with_index(pairs, arity + length(dynamic) * (mu + 1) + 1))
 
-          {:ok, rewrite(pred, constraints(dynamic, bits), results),
+          {:ok, rewrite(pred, constraints(dynamic, bits, lower), results),
            extend(witness, dynamic, pairs, mu),
-           %{dynamic: dynamic, bits: bits, pairs: pairs, results: results}}
+           %Lowering{dynamic: dynamic, bits: bits, lower: lower, pairs: pairs, results: results}}
         end
     end
   end
 
-  @doc """
-  I am the value rows the pointer query will bind. `lower/4` rewrote each
-  deref into a read of its result row, so the predicate no longer mentions
-  these, and only I can ask for them to stay committed.
-  """
-  @spec value_rows(lowering()) :: [pos_integer()]
-  def value_rows(:plain), do: []
-  def value_rows(lowering), do: Enum.map(lowering.pairs, &elem(&1, 0))
+  @doc "I am the value rows the pointer query binds, unmentioned by the predicate."
+  @spec value_rows(Lowering.t()) :: [pos_integer()]
+  def value_rows(%Lowering{pairs: pairs}), do: Enum.map(pairs, &elem(&1, 0))
 
-  @doc "I name the lowering's rows in committed-column coordinates."
-  @spec emitted(map(), %{pos_integer() => non_neg_integer()}, pos_integer()) :: t()
-  def emitted(lowering, cols, mu),
-    do: %__MODULE__{reads: reads(lowering, cols), lookups: lookups(lowering, cols, mu)}
+  @doc "I am the mode a lowering leaves: its rows in committed-column coordinates."
+  @spec emitted(Lowering.t(), %{pos_integer() => non_neg_integer()}) :: Uair.mode()
+  def emitted(%Lowering{dynamic: []}, _cols), do: %Plain{}
 
-  # Holds that the pairs can be lowered against the witness at all:
-  # every row they name exists, and every pointer row holds column
-  # indices. The order is load-bearing, since asking whether a row is
-  # confined reads it.
-  @spec admits([{pos_integer(), pos_integer()}], Interpretation.t()) ::
-          :ok | {:error, Refusal.t()}
-  defp admits(pairs, witness) do
-    with :ok <- inside(pairs, witness), do: confined(pairs, witness)
+  def emitted(lowering, cols) do
+    reads =
+      for {i, a} <- lowering.pairs do
+        %{
+          row: Map.fetch!(cols, a),
+          value_row: Map.fetch!(cols, i),
+          bit_rows: Enum.map(Map.fetch!(lowering.bits, a), &Map.fetch!(cols, &1)),
+          result_row: Map.fetch!(cols, Map.fetch!(lowering.results, {i, a}))
+        }
+      end
+
+    %__MODULE__{reads: reads}
   end
 
-  # The constraints spelling the source out in rows: each row holds a
-  # bit, and their weighted sum reconstructs it.
+  @doc """
+  I name the Word-bounded rows: pointers and their lower-bound slacks. The bits
+  spell `len - pointer`; the slack spells `pointer - 1`. Bounding the pointer
+  itself also retains its Word bound at the backend’s exempt final row.
+  """
+  @spec bounded_rows(Lowering.t()) :: [pos_integer()]
+
+  def bounded_rows(lowering),
+    do: lowering.dynamic ++ Enum.map(lowering.dynamic, &Map.fetch!(lowering.lower, &1))
+
   @spec spelled([pos_integer()], Ast.term_t()) :: [Ast.pred()]
   defp spelled(rows, source) do
     booleanity = for b <- rows, do: Ast.eq(Ast.mul(Ast.cell(b), Ast.cell(b)), Ast.cell(b))
@@ -107,7 +105,6 @@ defmodule Zkfol.Uair.Composed do
     booleanity ++ [Ast.eq(source, Enum.reduce(weighted, &Ast.add(&2, &1)))]
   end
 
-  # Rows the lowering derives from must exist before it derives.
   @spec inside([{pos_integer(), pos_integer()}], Interpretation.t()) ::
           :ok | {:error, Refusal.t()}
   defp inside(pairs, witness) do
@@ -118,7 +115,7 @@ defmodule Zkfol.Uair.Composed do
     )
   end
 
-  # Definition 3.1(2): a dynamic pointer holds column indices, the oracle judging.
+  # Definition 3.1(2): a dynamic pointer holds column indices.
   @spec confined([{pos_integer(), pos_integer()}], Interpretation.t()) ::
           :ok | {:error, Refusal.t()}
   defp confined(pairs, witness) do
@@ -132,17 +129,17 @@ defmodule Zkfol.Uair.Composed do
     )
   end
 
-  # Booleanity and reconstruction per pointer, riding every branch.
-  @spec constraints([pos_integer()], %{pos_integer() => [pos_integer()]}) :: [Ast.pred()]
-  defp constraints(dynamic, bits) do
+  @spec constraints([pos_integer()], %{pos_integer() => [pos_integer()]}, map()) ::
+          [Ast.pred()]
+  defp constraints(dynamic, bits, lower) do
     Enum.flat_map(dynamic, fn a ->
       cube_index = Ast.add(Ast.len(), Ast.mul(Ast.cell(a), -1))
-      spelled(Map.fetch!(bits, a), cube_index)
+
+      spelled(Map.fetch!(bits, a), cube_index) ++
+        [Ast.eq(Ast.cell(Map.fetch!(lower, a)), Ast.add(Ast.cell(a), -1))]
     end)
   end
 
-  # Each dynamic deref becomes a plain read of its result row, and the bit
-  # constraints ride every branch the way the scheduled bindings ride theirs.
   @spec rewrite(Ast.pred(), [Ast.pred()], %{{pos_integer(), pos_integer()} => pos_integer()}) ::
           Ast.pred()
   defp rewrite(pred, constraints, results) do
@@ -151,9 +148,14 @@ defmodule Zkfol.Uair.Composed do
     |> Enum.map(fn branch ->
       parts =
         branch
-        |> Ast.postwalk(fn
-          {:cell, i, j} when is_map_key(results, {i, j}) -> Ast.cell(Map.fetch!(results, {i, j}))
-          node -> node
+        |> Ast.postwalk(fn node ->
+          case Ast.read(node) do
+            {i, {:at, {:cell, j}, 1, 0}} when is_map_key(results, {i, j}) ->
+              Ast.cell(results[{i, j}])
+
+            _other ->
+              node
+          end
         end)
         |> Ast.conjuncts()
 
@@ -162,7 +164,6 @@ defmodule Zkfol.Uair.Composed do
     |> Ast.disj()
   end
 
-  # The derived rows: bits of each pointer, then one deref per pair.
   @spec extend(
           Interpretation.t(),
           [pos_integer()],
@@ -182,24 +183,10 @@ defmodule Zkfol.Uair.Composed do
         for x <- 1..len, do: Interpretation.at(witness, i, Interpretation.at(witness, a, x))
       end
 
-    Interpretation.new(Interpretation.rows(witness) ++ bit_rows ++ result_rows)
-  end
+    lower_rows =
+      for a <- dynamic,
+          do: for(x <- 1..len, do: Interpretation.at(witness, a, x) - 1)
 
-  # The emitted coordinates of each composed read: what the pointer query will bind.
-  @spec reads(map(), %{pos_integer() => non_neg_integer()}) :: [Uair.read()]
-  defp reads(lowering, cols) do
-    for {i, a} <- lowering.pairs do
-      %{
-        row: Map.fetch!(cols, a),
-        value_row: Map.fetch!(cols, i),
-        bit_rows: Enum.map(Map.fetch!(lowering.bits, a), &Map.fetch!(cols, &1)),
-        result_row: Map.fetch!(cols, Map.fetch!(lowering.results, {i, a}))
-      }
-    end
+    Interpretation.new(Interpretation.rows(witness) ++ bit_rows ++ lower_rows ++ result_rows)
   end
-
-  # The Word_mu lookup Definition 3.1(2) asks of each dynamic pointer column.
-  @spec lookups(map(), %{pos_integer() => non_neg_integer()}, pos_integer()) :: [Uair.lookup()]
-  defp lookups(lowering, cols, mu),
-    do: for(a <- lowering.dynamic, do: %{row: Map.fetch!(cols, a), table: {:word, mu}})
 end

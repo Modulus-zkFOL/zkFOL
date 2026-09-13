@@ -47,14 +47,16 @@ const INT_LIMBS: usize = U64::LIMBS;
 /// so the modulus type must hold exactly 256 bits.
 pub const FIELD_LIMBS: usize = U64::LIMBS * 4;
 /// Repetition factor for the linear code, an inverse rate.
-const REP_FACTOR: usize = 8;
-/// Columns each opening samples, the PCS soundness parameter.
+pub const REP_FACTOR: usize = 8;
+/// Codeword positions the verifier asks for at an opening, one tier's
+/// standing for all of them: every ZipTypes here declares the same count.
 ///
-/// 100, and it should stay there. At inverse rate 8 the 1.5 Johnson bound puts
-/// the proximity radius at 1/2 (ePrint 2026/855 Theorem 3.4), so an opening is
-/// worth one bit and 100 of them buy the paper's stated 100 bit target exactly.
-/// It is not slack to spend on proof size; see zkFOL `analysis/PROOF_SIZE.md`.
-pub const COLUMN_OPENINGS: usize = 100;
+/// It is 100, and it should stay there. At inverse rate 8 the 1.5 Johnson
+/// bound puts the proximity radius at 1/2 (ePrint 2026/855 Theorem 3.4), so an
+/// opening is worth one bit and 100 of them buy the paper's stated 100 bit
+/// target. It is not slack to spend on proof size; see the derivation in
+/// `analysis/PROOF_SIZE.md`.
+pub const NUM_COLUMN_OPENINGS: usize = <BinaryCfg as ZipTypes>::NUM_COLUMN_OPENINGS;
 
 /// Widest row the IPRS encoder is known to survive, in cells.
 ///
@@ -69,7 +71,9 @@ pub const COLUMN_OPENINGS: usize = 100;
 /// each scaled by a twiddle under the 7340033 modulus. Three stages fit i128
 /// comfortably; four do not.
 ///
-/// Measured per tier, walking `row_len` up until the encoder gives out:
+/// Measured per tier against zinc-plus `b87cbc7`, walking `row_len` up until
+/// the encoder gives out. **Not yet re-measured against the `66776a3` pin this
+/// version moved to**, so treat the number as carried over rather than current:
 ///
 /// ```text
 ///     i64  widest that encodes and verifies:  16384   first failure: 32768 panicked
@@ -85,6 +89,7 @@ pub const COLUMN_OPENINGS: usize = 100;
 /// stays flat and conservative until someone measures the tiers at full value
 /// magnitude, or derives the bound properly.
 pub const MAX_SAFE_ROW_LEN: usize = 16384;
+
 /// Prover-side overflow checks, on.
 ///
 /// The upstream bench runs them off, and a bench is right to. A prover that
@@ -118,7 +123,7 @@ macro_rules! tier {
         pub struct $binary;
 
         impl ZipTypes for $binary {
-            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
+            const NUM_COLUMN_OPENINGS: usize = 100;
             type Eval = BinaryPoly<D>;
             type Cw = DensePolynomial<i64, D>;
             type Fmod = Fmod;
@@ -137,7 +142,7 @@ macro_rules! tier {
         pub struct $arbitrary;
 
         impl ZipTypes for $arbitrary {
-            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
+            const NUM_COLUMN_OPENINGS: usize = 100;
             type Eval = DensePolynomial<$int, D>;
             type Cw = DensePolynomial<$cw, D>;
             type Fmod = Fmod;
@@ -156,7 +161,7 @@ macro_rules! tier {
         pub struct $int_cfg;
 
         impl ZipTypes for $int_cfg {
-            const NUM_COLUMN_OPENINGS: usize = COLUMN_OPENINGS;
+            const NUM_COLUMN_OPENINGS: usize = 100;
             type Eval = $int;
             type Cw = $cw;
             type Fmod = Fmod;
@@ -281,7 +286,7 @@ tier!(
 /// The commitment shape that minimises proof size.
 ///
 /// A Zip+ proof carries one combined row of `row_len` `CombR` entries and
-/// `COLUMN_OPENINGS` column openings of `poly_size / row_len` `Cw` entries
+/// `NUM_COLUMN_OPENINGS` column openings of `poly_size / row_len` `Cw` entries
 /// per committed column. Those two terms trade against each other and their
 /// sum is least at the geometric mean. The radix-8 code takes powers of two,
 /// and the wider of the two neighbours is the wrong side of the minimum, so
@@ -290,7 +295,7 @@ fn balanced_row_len(poly_size: usize, cols: usize, cw: usize, comb: usize) -> us
     if poly_size < 64 {
         return poly_size;
     }
-    let ideal = (COLUMN_OPENINGS * poly_size * cols.max(1) * cw) / comb;
+    let ideal = (NUM_COLUMN_OPENINGS * poly_size * cols.max(1) * cw) / comb;
     let floor = 1 << ideal.isqrt().max(1).ilog2();
     floor.clamp(64, poly_size.min(MAX_SAFE_ROW_LEN))
 }

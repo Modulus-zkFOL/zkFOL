@@ -115,6 +115,21 @@ ZkfolRan >> gtPipelineFor: aView [
 ]
 
 { #category : 'views' }
+ZkfolRan >> gtProgramFor: aView [
+	"The run's program where AL decompiles it; I only forward."
+	<gtView>
+	<gtBeamView>
+	| program |
+	program := self program.
+	(program isKindOf: ALObject) ifFalse: [ ^ aView empty ].
+	^ aView forward
+		title: 'Program';
+		priority: 9;
+		object: [ program ];
+		view: #gtMethodsFor:
+]
+
+{ #category : 'views' }
 ZkfolRan >> gtTrailFor: aView [
 	"The raw thread of events my act left on the log."
 	<gtView>
@@ -123,10 +138,24 @@ ZkfolRan >> gtTrailFor: aView [
 ]
 
 { #category : 'accessing' }
+ZkfolRan >> program [
+	"The AL program my run installed: the class object on the run's own
+	 branch, wearing AL's views. Nil while no run has landed."
+	^ self evaluateOrNil: 'Zkfol.Face.program(Zkfol.Log.snapshot(), ' , self resolve , ')'
+]
+
+{ #category : 'accessing' }
 ZkfolRan >> provedReport [
 	"The report that settled my intent, fetched as the real struct so
 	 exclass can dress it. The log owns the trail walk."
 	^ self evaluateOrNil: 'Zkfol.Log.report(Zkfol.Log.snapshot(), ' , self resolve , ')'
+]
+
+{ #category : 'accessing' }
+ZkfolRan >> replay [
+	"The act run again from the arguments its define carries: a fresh
+	 receipt, arriving as its own proxy."
+	^ self evaluateAndWait: 'Zkfol.Log.Ran.replay(' , self resolve , ')'
 ]
 
 { #category : 'accessing' }
@@ -145,7 +174,8 @@ ZkfolRan >> viewModel [
 	 the fetch a refusal, which reads as an empty act, not a raise.
 	 Stage states re-run live through Log.stage so a click spawns the
 	 real bridged statement, the emit re-emitted through the face so it
-	 wears the pointer grid, the report fetched as its struct."
+	 wears the pointer grid, the report fetched as its struct, the
+	 replay run through me."
 	| feed |
 	feed := self plainFetch: 'Zkfol.Face.act(Zkfol.Log.snapshot(), ' , self resolve , ')'.
 	(feed isKindOf: ZkfolRefusal) ifTrue: [ feed := nil ].
@@ -153,5 +183,6 @@ ZkfolRan >> viewModel [
 		stageSpawner: [ :k | self stageAt: k ];
 		emitSpawner: [ self emitted ];
 		reportSpawner: [ self provedReport ];
+		replaySpawner: [ self replay ];
 		yourself
 ]

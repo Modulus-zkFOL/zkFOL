@@ -10,7 +10,8 @@ Class {
 		'proveFailure',
 		'stageSpawner',
 		'emitSpawner',
-		'reportSpawner'
+		'reportSpawner',
+		'replaySpawner'
 	],
 	#category : 'Zkfol-Views',
 	#package : 'Zkfol',
@@ -43,7 +44,7 @@ ZkfolPipelineModel class >> example [
 		#passes -> {
 			{ #index -> 1. #name -> 'Doubling'. #verdict -> #rewrites } asDictionary.
 			{ #index -> 2. #name -> 'Witness'. #verdict -> #solves } asDictionary.
-			{ #index -> 3. #name -> 'Lang'. #verdict -> #lowers } asDictionary.
+			{ #index -> 3. #name -> 'Phi'. #verdict -> #lowers } asDictionary.
 			{ #index -> 4. #name -> 'Accumulator'. #verdict -> #expands } asDictionary }.
 		#trail -> {
 			{ #id -> 41. #basedon -> nil. #body -> '{:define, :composed_hop, %Zkfol.Pipeline{}}' } asDictionary.
@@ -74,13 +75,21 @@ ZkfolPipelineModel >> emitSpawner: aBlock [
 ZkfolPipelineModel >> gtPipelineFor: aView [
 	"The journaled act as a vertical Mondrian graph, stage nodes
 	 clickable, the canvas pannable and zoomable so it fills the space
-	 and fits however many stages the act ran."
+	 and fits however many stages the act ran. Its toolbar plays the act
+	 again, when whoever opened me said how, and opens the new receipt."
 	<gtView>
+	| view |
 	self passes isEmpty ifTrue: [ ^ aView empty ].
-	^ aView mondrian
+	view := aView mondrian
 		title: 'Pipeline';
 		priority: 5;
-		painting: [ :aMondrian | self paintPipelineOn: aMondrian ]
+		painting: [ :aMondrian | self paintPipelineOn: aMondrian ].
+	replaySpawner ifNotNil: [
+		view
+			actionButtonIcon: BrGlamorousVectorIcons play
+			tooltip: 'Replay the act'
+			action: [ :aButton | aButton phlow spawnObject: replaySpawner value ] ].
+	^ view
 ]
 
 { #category : 'views' }
@@ -109,9 +118,8 @@ ZkfolPipelineModel >> nodeLabeled: aString color: aColorOrNil id: anIdSymbol cli
 	 with nothing to spawn still consumes its clicks, or Mondrian's
 	 default would spawn the node's model: a bare index."
 	| node |
-	node := BlElement new
+	node := BrHorizontalPane new
 		id: anIdSymbol;
-		layout: BlLinearLayout horizontal;
 		background: ZkfolPalette nodeBackgroundColor;
 		geometry: (BlRoundedRectangleGeometry cornerRadius: 4);
 		border: (BlBorder
@@ -119,9 +127,7 @@ ZkfolPipelineModel >> nodeLabeled: aString color: aColorOrNil id: anIdSymbol cli
 			width: 1);
 		padding: (BlInsets top: 4 right: 10 bottom: 4 left: 10);
 		margin: (BlInsets top: 1 right: 0 bottom: 1 left: 0);
-		constraintsDo: [ :c |
-			c horizontal fitContent.
-			c vertical fitContent ];
+		fitContent;
 		addChild: (BlTextElement new
 			text: (aString asRopedText fontSize: 11);
 			yourself);
@@ -209,6 +215,14 @@ ZkfolPipelineModel >> reportLabel [
 			ifNotNil: [ :b | s nextPutAll: ' · ' , b printString , ' B' ].
 		(report at: #backend)
 			ifNotNil: [ :b | s nextPutAll: ' · ' , b asString ] ]
+]
+
+{ #category : 'accessing' }
+ZkfolPipelineModel >> replaySpawner: aBlock [
+	"The block answering the act run again, a fresh receipt; whoever
+	 opens me off the log knows the define to replay from. Without one
+	 the pipeline view has no play button."
+	replaySpawner := aBlock
 ]
 
 { #category : 'accessing' }

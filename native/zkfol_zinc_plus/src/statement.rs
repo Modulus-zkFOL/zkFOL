@@ -324,20 +324,23 @@ mod tests {
     /// Point `ZKFOL_UAIR_DIR` at the output of `analysis/dump_uairs.exs`, which
     /// writes each emission as both a payload and a statement.
     ///
-    /// One observation this makes, and does not assert, because it is the backend's
-    /// to change rather than this crate's `[E]`: not every byte of a statement moves
-    /// the verdict. Altering the final byte is refused on every statement probed
-    /// except the two `hop` ones, where that byte is a composed read's `result_row`.
-    /// `hop`'s two reads share their bit rows and differ only in where the value is
-    /// taken from and where the dereference lands; moving the second one's result row
-    /// from 9 to 8, so both land together, still verifies against a proof made for
-    /// the original. Every other alteration probed, a padded statement, a truncated
-    /// one, and a changed shift amount, is caught.
+    /// The last byte is probed across a range of values rather than flipped once,
+    /// and the reason is a correction worth keeping `[E]`. Flipped once, `hop`'s
+    /// final byte, a composed read's `result_row`, moved from 9 to 8 and the proof
+    /// still verified, which read like a field the verifier does not bind. It is
+    /// not. `hop`'s trace has six all-ones columns, rows 8 and 9 among them, so the
+    /// altered statement claims the dereference lands on a row holding exactly the
+    /// same cells, which is true, and accepting it is correct.
     ///
-    /// That is the argument for the node pinning the whole statement by digest rather
-    /// than handing it to the verifier and trusting the verdict to notice a swap. It
-    /// costs one hash and it does not depend on which fields the backend happens to
-    /// bind this month.
+    /// Swept 0 to 11 the pattern is unambiguous: `hop` accepts 1, 2, 4, 8, 9 and 11,
+    /// which are precisely its all-ones columns, and refuses 0, 3, 5, 6, 7 and 10,
+    /// which hold `[16,1,..]`, `[15,0,..]`, zeros and `[2,1,..]`. Every other
+    /// statement here accepts exactly its own value and refuses all eleven others.
+    /// The field is bound, and one data point was not evidence.
+    ///
+    /// The node still pins the whole statement by digest, and that is unaffected: it
+    /// costs one hash, and it does not depend on reasoning correctly about which
+    /// fields a backend binds, which is a thing this test got wrong once already.
     #[test]
     fn a_real_statement_verifies_from_its_wire_form() {
         let Ok(dir) = std::env::var("ZKFOL_UAIR_DIR") else {
@@ -404,22 +407,28 @@ mod tests {
                 assert!(!verify(&shifted, &proof), "{name}: an altered shift passed");
             }
 
-            // Not every byte is verifier-visible; see the note on this module's test
-            // for the one that is not. Printed rather than asserted, because which
-            // fields bind is the backend's to say and this is only observing it.
-            let mut last_byte = statement.clone();
-            let last = last_byte.len() - 1;
-            last_byte[last] ^= 1;
-
             // Beside the statement, so the JVM side can be handed a real pair without
             // a quarter megabyte of hex being checked into the node repository.
             std::fs::write(path.with_extension("proof"), &proof).unwrap();
 
+            // The final byte across a range of values rather than one flip. One flip
+            // is not evidence: a row whose cells happen to equal its neighbour's makes
+            // the altered statement true as well, and the verifier is right to accept
+            // it. See the note on this test.
+            let last = statement.len() - 1;
+            let outcomes: Vec<String> = (0u8..12)
+                .map(|to| {
+                    let mut altered = statement.clone();
+                    altered[last] = to;
+                    format!("{to}{}", if verify(&altered, &proof) { "Y" } else { "n" })
+                })
+                .collect();
+
             println!(
-                "{name:>24}  stmt {:>6}  proof {:>7}  final byte altered: {}",
+                "{name:>24}  stmt {:>6}  proof {:>7}  last byte: {}",
                 statement.len(),
                 proof.len(),
-                if verify(&last_byte, &proof) { "still verifies" } else { "refused" },
+                outcomes.join(" "),
             );
         }
         println!();

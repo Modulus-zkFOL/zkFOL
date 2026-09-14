@@ -463,6 +463,33 @@ defmodule Examples.EUair do
     Map.new([bare_five, claimed_five, claimed_sixteen], &{Wire.digest(&1), &1})
   end
 
+  @doc """
+  I am the row list held to the columns it names, at every trace length.
+
+  `rows` says what each committed column stands for and `columns` holds the cells, so
+  a reader pairs them by position. They used to be able to disagree: the struct named
+  `[:x, :ones]` whenever X was committed, while a one-column trace commits X alone and
+  no ones beside it, giving five names for four columns and an off-by-one for anything
+  pairing them. `index_pin/5` now says which tags it appended rather than being
+  guessed at from elsewhere.
+  """
+  @spec rows_name_the_columns() :: [{pos_integer(), non_neg_integer()}]
+  example rows_name_the_columns do
+    for len <- 1..6 do
+      # Naming x is what commits the index column, and committing it is what the
+      # one-column clause of `index_pin/5` special-cases, so the predicate has to
+      # mention x for this to reach the case it is about.
+      witness = Interpretation.new([Enum.to_list(1..len)])
+      {:ok, uair} = Uair.emit(Ast.eq(Ast.cell(1), Ast.x()), witness, [], len)
+
+      assert length(uair.rows) == Uair.num_cols(uair),
+             "len #{len}: #{inspect(uair.rows)} names #{length(uair.rows)} of " <>
+               "#{Uair.num_cols(uair)} columns"
+
+      {len, Uair.num_cols(uair)}
+    end
+  end
+
   ############################################################
   #                   Private Implementation                 #
   ############################################################

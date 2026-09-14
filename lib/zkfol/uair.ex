@@ -135,7 +135,7 @@ defmodule Zkfol.Uair do
       layout = layout(poly, refs, unread, public)
       program = poly |> resolve(len, layout, kind) |> postfix()
 
-      {shifts, program, columns} =
+      {shifts, program, columns, pinned} =
         index_pin(layout, len, num_vars, program, columns(witness, layout.rows, len, num_vars))
 
       with :ok <- ZincPlus.fits(columns),
@@ -150,7 +150,7 @@ defmodule Zkfol.Uair do
            degree: Ast.degree(pred),
            columns: columns,
            mode: Composed.emitted(lowering, layout.cols),
-           rows: layout.rows ++ if(layout.x_col, do: [:x, :ones], else: []),
+           rows: layout.rows ++ pinned,
            word_lookups:
              for i <- naturals ++ Composed.bounded_rows(lowering) do
                {Map.fetch!(layout.cols, i), @word_width, @word_chunk}
@@ -510,14 +510,19 @@ defmodule Zkfol.Uair do
 
   # X is a free committed column; the pins stop a forge sliding it.
   @spec index_pin(Layout.t(), pos_integer(), pos_integer(), [{atom(), integer()}], [[integer()]]) ::
-          {[{non_neg_integer(), pos_integer()}], [{atom(), integer()}], [[integer()]]}
+          {[{non_neg_integer(), pos_integer()}], [{atom(), integer()}], [[integer()]],
+           [:x | :ones]}
   defp index_pin(%Layout{x_col: nil, shifts: shifts}, _len, _num_vars, program, columns),
-    do: {shifts, program, columns}
+    do: {shifts, program, columns, []}
 
-  # One column is no region: X is one at every row.
+  # One column is no region: X is one at every row, so it needs no ones beside it.
+  # The tag list is returned rather than assumed, because assuming it was wrong: the
+  # struct named `[:x, :ones]` whenever X was committed, which is one tag more than
+  # this clause appends columns, and anything indexing `columns` by a row's position
+  # in `rows` was off by one on a one-column trace.
   defp index_pin(%Layout{x_col: x_col, shifts: shifts}, 1, num_vars, program, columns) do
     {shifts, program ++ postfix(square(sub({:up, x_col}, 1))) ++ [{:add, 0}],
-     columns ++ [List.duplicate(1, 1 <<< num_vars)]}
+     columns ++ [List.duplicate(1, 1 <<< num_vars)], [:x]}
   end
 
   defp index_pin(%Layout{x_col: x_col, shifts: shifts}, len, num_vars, program, columns) do
@@ -543,7 +548,8 @@ defmodule Zkfol.Uair do
 
     {shifts ++ [{x_col, 1}, {ones_col, 1}, {ones_col, head}],
      Enum.reduce(pins, program, fn pin, acc -> acc ++ postfix(pin) ++ [{:add, 0}] end),
-     columns ++ [padded(Enum.to_list(len..1//-1), 1, num_vars), List.duplicate(1, rows)]}
+     columns ++ [padded(Enum.to_list(len..1//-1), 1, num_vars), List.duplicate(1, rows)],
+     [:x, :ones]}
   end
 
   @spec sub(pin(), pin()) :: pin()

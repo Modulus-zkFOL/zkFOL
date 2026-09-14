@@ -3,8 +3,11 @@
 Measured 2026-09-13 on this checkout, against zinc-plus
 `b87cbc7cdfa226821a7dfb43b0530699b803be9f` (cargo git dep, `mariari/zinc-plus`).
 
-Host: Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc
-1.94.1, cargo profile `release`. Timings here are not comparable with figures
+Host: Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc 1.91.0,
+cargo profile `release`. The compiler is 1.91.0 and not the 1.94.1 this host
+defaults to, because `native/zkfol_zinc_plus/rust-toolchain.toml` pins it; every
+figure below was taken with the pinned one, and earlier revisions of this file
+said 1.94.1 because they read the default rather than the override. Timings here are not comparable with figures
 taken on other hardware; sizes are deterministic and are.
 
 Reproduce with:
@@ -237,7 +240,7 @@ The proving path is the production one: the test calls the same `run/4` that
 `verdict/1` calls off the prover thread, with the same `None` row length, so the
 proof measured is the proof a spend would carry.
 
-Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc 1.94.1,
+Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc 1.91.0,
 cargo release, `zinc-plus-66776a3`, gzip 1.12 and xz 5.4.5.
 
 | statement | vars | cols | rows | raw | gzip -9 | ratio | xz -9 | ratio | inline |

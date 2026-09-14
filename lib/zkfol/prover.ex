@@ -33,6 +33,9 @@ defmodule Zkfol.Prover do
     field(:proof_bytes, non_neg_integer())
     field(:backend, String.t())
     field(:claims, [{String.t(), non_neg_integer()}])
+    # The proof itself. `proof_bytes` is its length, kept because every measurement
+    # reads it and none of them wants the bytes.
+    field(:proof, binary())
   end
 
   @spec start_link(term()) :: GenServer.on_start()
@@ -68,6 +71,17 @@ defmodule Zkfol.Prover do
       EventBroker.unsubscribe_me(filter)
       drained(id)
     end
+  end
+
+  # The NIF hands the proof back as a list of bytes, because that is what rustler
+  # makes of a `Vec<u8>`, and every consumer wants a binary. Converted here, once,
+  # rather than at each of them.
+  @spec reported(map(), [{String.t(), non_neg_integer()}]) :: Report.t()
+  defp reported(report, claims) do
+    report
+    |> Map.put(:claims, claims)
+    |> Map.update!(:proof, &:erlang.list_to_binary/1)
+    |> then(&struct!(Report, &1))
   end
 
   # Only this intent's verdict, so one lingering from an abandoned wait is never heard here.
@@ -121,7 +135,7 @@ defmodule Zkfol.Prover do
       {{intent, claims}, inflight} ->
         case result do
           {:ok, report} ->
-            Log.push({:proved, struct!(Report, Map.put(report, :claims, claims))}, intent)
+            Log.push({:proved, reported(report, claims)}, intent)
 
           {:error, reason} ->
             Log.push({:prove_failed, Refusal.from_backend(reason)}, intent)

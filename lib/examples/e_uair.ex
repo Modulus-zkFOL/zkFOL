@@ -490,6 +490,46 @@ defmodule Examples.EUair do
     end
   end
 
+  @doc """
+  I am a spend as a box is actually opened by one: the commitment it is locked by,
+  the statement it claims, and a proof of that statement.
+
+  Everything else here builds a piece. This builds all three from one call, which is
+  what someone authoring a contract needs and what nothing offered before. The proof
+  is real Zinc+ output, not a stand-in, and `Zkfol.Spend.build/3` verifies it before
+  returning it, so a spend that reaches this point has already been checked once by
+  the side that made it.
+
+  The commitment is the SHA-256 of the statement, so it is the same 32 bytes the
+  node recomputes and compares. Raw, the proof is far past the 65535 byte spending
+  proof field, which is why the proposition has a deflated form.
+  """
+  @spec a_spend_is_three_things() :: Zkfol.Spend.t()
+  example a_spend_is_three_things do
+    {:ok, statement, _trace} =
+      Pipeline.run(Pipeline.default(), %Statement{rels: [EAl.hop_rel()], args: [16]})
+
+    {:ok, spend} =
+      Zkfol.Spend.build(Statement.pred(statement), Statement.witness(statement),
+        claims: [{"n", 1, 2}],
+        len: 2
+      )
+
+    assert byte_size(spend.commitment) == 32
+    assert spend.commitment == Wire.digest(spend.statement)
+    assert <<"ZKFS", 1, _rest::binary>> = spend.statement
+    assert spend.claims == [{"n", 16}]
+
+    # The proof is the prover's own bytes, and raw it needs the deflated proposition.
+    assert byte_size(spend.proof) > 65535
+
+    hex = Zkfol.Spend.hex(spend)
+    assert String.length(hex.commitment) == 64
+    assert byte_size(spend.statement) * 2 == String.length(hex.statement)
+
+    spend
+  end
+
   ############################################################
   #                   Private Implementation                 #
   ############################################################

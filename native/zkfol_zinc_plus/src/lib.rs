@@ -18,9 +18,7 @@ use crypto_primitives::PrimeField;
 use rustler::types::atom::{error, ok};
 use rustler::{Encoder, Env, LocalPid, NifStruct, NifTaggedEnum, OwnedEnv};
 use zinc_protocol::ZincPlusPiop;
-use zinc_transcript::traits::Transcribable;
-#[cfg(test)]
-use zinc_transcript::traits::GenTranscribable;
+use zinc_transcript::traits::{GenTranscribable, Transcribable};
 use zinc_uair::{ideal::DegreeOneIdeal, ideal_collector::IdealOrZero, Uair};
 
 use config::{
@@ -47,6 +45,13 @@ struct Report {
     public_cols: usize,
     proof_bytes: usize,
     backend: String,
+    /// The proof itself, not just its length.
+    ///
+    /// A caller that cannot get the bytes cannot build a spend, which made the
+    /// whole prover unusable for anything but measurement. Serialising costs one
+    /// copy of at most a few hundred kilobytes against tens of milliseconds of
+    /// proving, so it is not worth a flag to turn off.
+    proof: Vec<u8>,
 }
 
 mod atoms {
@@ -214,12 +219,12 @@ macro_rules! prove_verify {
         let prove_ms = started.elapsed().as_secs_f64() * 1000.0;
         let proof_bytes = proof.get_num_bytes();
 
-        // The measurement harness needs the bytes themselves, not just a count.
+        let mut serialized = vec![0u8; proof_bytes];
+        proof.write_transcription_bytes_exact(&mut serialized);
+
         #[cfg(test)]
         {
-            let mut serialized = vec![0u8; proof_bytes];
-            proof.write_transcription_bytes_exact(&mut serialized);
-            *crate::measure::LAST_PROOF.lock().unwrap() = serialized;
+            *crate::measure::LAST_PROOF.lock().unwrap() = serialized.clone();
         }
 
         let sig = RuntimeUair::<$cell>::signature();
@@ -249,6 +254,7 @@ macro_rules! prove_verify {
             public_cols: $public,
             proof_bytes,
             backend: $backend,
+            proof: serialized,
         })
     }};
 }

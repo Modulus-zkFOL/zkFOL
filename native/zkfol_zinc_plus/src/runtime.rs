@@ -79,6 +79,20 @@ pub struct Spec {
 
 pub static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
 
+/// Held by whoever writes [`SPEC`], for as long as the run that reads it lasts.
+///
+/// The spec is one global and a run reads it many times, so a writer owns the
+/// process until its run is done. That was free while the prover thread was the
+/// only writer. `statement::verify` is the second, and a host calls it from
+/// whatever thread it pleases: two verifications in flight at once would each
+/// write the spec and then read the other's, and the verdict would be about a
+/// statement nobody submitted. On a consensus path that is two nodes disagreeing
+/// about one block by thread timing.
+///
+/// Distinct from `SPEC`'s own lock, which every read of the spec takes and which
+/// therefore cannot also be the thing held across a run.
+pub static WRITING: Mutex<()> = Mutex::new(());
+
 fn spec() -> Spec {
     SPEC.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

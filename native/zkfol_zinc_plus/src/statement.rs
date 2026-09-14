@@ -16,7 +16,9 @@
 //! `false`, because a node cannot afford to distinguish "invalid" from "broken" on
 //! the consensus path and must never be induced to abort by a spend it was handed.
 
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Once;
 
 use crypto_primitives::PrimeField;
 use zinc_protocol::ZincPlusPiop;
@@ -206,8 +208,48 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
 
 /// Whether `proof` establishes `statement`. Total: never panics, never hangs on a
 /// timer, and answers `false` for anything it cannot read.
+///
+/// One verification at a time in a process, because the spec a run reads is a
+/// global; see [`runtime::WRITING`]. Verification is 1.5ms to 40ms, so a node
+/// that serialises it still clears a block's worth inside a block, and a wrong
+/// verdict from a race costs more than the parallelism is worth.
 pub fn verify(statement: &[u8], proof: &[u8]) -> bool {
-    catch_unwind(AssertUnwindSafe(|| verified(statement, proof))).unwrap_or(false)
+    let _writing = runtime::WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    hush();
+    QUIET.with(|quiet| quiet.set(true));
+    let verdict = catch_unwind(AssertUnwindSafe(|| verified(statement, proof))).unwrap_or(false);
+    QUIET.with(|quiet| quiet.set(false));
+    verdict
+}
+
+thread_local! {
+    /// Set while this thread is inside [`verify`], where a panic is a verdict and
+    /// not a fault.
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Stop panics raised inside [`verify`] from reaching the log, once, and leave
+/// every other panic printing as it did.
+///
+/// A malformed proof panics inside the backend rather than returning an error,
+/// which [`verify`] already answers `false` to. What it did not do is stop the
+/// message: a spender chooses the bytes, so a spender chooses how much a node
+/// writes to disk, and at a hundred refusals a block that is hundreds of
+/// megabytes a day of stack traces about transactions that were refused. The
+/// prover's panics still print, because they are faults and nobody outside
+/// chooses them.
+fn hush() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let printing = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(|quiet| quiet.get()) {
+                printing(info);
+            }
+        }));
+    });
 }
 
 fn verified(statement: &[u8], proof: &[u8]) -> bool {
@@ -432,5 +474,76 @@ mod tests {
             );
         }
         println!();
+    }
+
+    /// Two statements verified at once, from many threads, still answer about
+    /// themselves.
+    ///
+    /// The spec a run reads is a process global, so a verifier that did not
+    /// serialise would have one thread write its spec, the other overwrite it, and
+    /// the first then verify its proof against the second's statement and refuse a
+    /// proof that is good. A node reaching a verdict by thread timing is two nodes
+    /// disagreeing about one block, which is why this asserts every verdict and not
+    /// a rate.
+    ///
+    /// It needs two statements whose specs differ, so it reuses the dumps of the
+    /// test above; without `ZKFOL_UAIR_DIR` there is nothing to cross.
+    #[test]
+    fn two_statements_verified_at_once_do_not_cross() {
+        let Ok(dir) = std::env::var("ZKFOL_UAIR_DIR") else {
+            println!("\nZKFOL_UAIR_DIR unset: no real statements to cross\n");
+            return;
+        };
+
+        let mut dumps: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("cannot read {dir}: {e}"))
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "uair"))
+            .filter(|path| path.with_extension("stmt").exists())
+            .collect();
+        dumps.sort();
+        assert!(dumps.len() >= 2, "need two .uair/.stmt pairs under {dir}");
+
+        // Prove both first, one at a time, because proving writes the spec too.
+        let pairs: Vec<(String, Vec<u8>, Vec<u8>)> = dumps[..2]
+            .iter()
+            .map(|path| {
+                let name = path.file_stem().unwrap().to_string_lossy().to_string();
+                let dumped = crate::measure::parse_dump(&std::fs::read_to_string(path).unwrap());
+                let statement = std::fs::read(path.with_extension("stmt")).unwrap();
+                let num_public = dumped.spec.num_public;
+                *SPEC.lock().unwrap() = Some(dumped.spec);
+                crate::measure::LAST_PROOF.lock().unwrap().clear();
+                run(Payload::I64(dumped.columns), dumped.num_vars, num_public, None)
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+                let proof = crate::measure::LAST_PROOF.lock().unwrap().clone();
+                (name, statement, proof)
+            })
+            .collect();
+
+        let rounds = 8;
+        let crossed: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|worker| {
+                    let (name, statement, proof) = &pairs[worker % 2];
+                    scope.spawn(move || {
+                        (0..rounds)
+                            .filter(|_| !verify(statement, proof))
+                            .map(|round| format!("{name} round {round}"))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+
+        assert!(
+            crossed.is_empty(),
+            "a good proof was refused while another statement verified: {crossed:?}"
+        );
+        println!(
+            "\n{} and {}: 4 threads x {rounds} rounds, no crossing\n",
+            pairs[0].0, pairs[1].0
+        );
     }
 }

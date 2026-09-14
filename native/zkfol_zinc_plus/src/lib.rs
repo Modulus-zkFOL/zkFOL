@@ -25,7 +25,7 @@ use config::{
     setup_big_pp, setup_huge_pp, setup_pp, BigCfg, BigInt, Cfg, HugeCfg, HugeInt, D, F,
     NUM_COLUMN_OPENINGS, PERFORM_CHECKS, REP_FACTOR,
 };
-use runtime::{Op, RuntimeUair, Selected, Spec, Tie, SPEC};
+use runtime::{Op, RuntimeUair, Selected, Spec, Tie, SPEC, WRITING};
 
 pub(crate) const BACKEND: &str = "zinc-plus-66776a3";
 
@@ -182,6 +182,11 @@ fn panic_said(payload: &(dyn std::any::Any + Send)) -> String {
 fn verdict(job: Job) {
     let (pid, id) = (job.pid, job.id);
     let num_public = job.spec.num_public;
+    // The prover thread serialises against itself, but not against a host calling
+    // `zkfol_verify` in the same process, and both write the spec. See WRITING.
+    let _writing = WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(job.spec);
 
     let verdict = catch_unwind(AssertUnwindSafe(|| {

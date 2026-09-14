@@ -257,16 +257,26 @@ fn verified(statement: &[u8], proof: &[u8]) -> bool {
 /// answer to a null pointer as well as to a bad proof, because a node's only
 /// useful response to either is to refuse the spend.
 ///
+/// The lengths are `u64` rather than `usize` so the JVM side can declare them
+/// `long` and be right on every platform, instead of guessing at the width of a
+/// `size_t` it cannot see.
+///
 /// # Safety
 ///
 /// `statement` and `proof` must each point at `len` readable bytes, or be null.
 #[no_mangle]
 pub unsafe extern "C" fn zkfol_verify(
     statement: *const u8,
-    statement_len: usize,
+    statement_len: u64,
     proof: *const u8,
-    proof_len: usize,
+    proof_len: u64,
 ) -> i32 {
+    let (Ok(statement_len), Ok(proof_len)) =
+        (usize::try_from(statement_len), usize::try_from(proof_len))
+    else {
+        return 0;
+    };
+
     if statement.is_null() || proof.is_null() {
         return 0;
     }
@@ -274,6 +284,26 @@ pub unsafe extern "C" fn zkfol_verify(
     let statement = std::slice::from_raw_parts(statement, statement_len);
     let proof = std::slice::from_raw_parts(proof, proof_len);
     i32::from(verify(statement, proof))
+}
+
+/// The identity of the rules this library applies, as a NUL-terminated string
+/// that lives for the life of the process and must not be freed by the caller.
+///
+/// A verdict here is decided by two things and no others: the statement format
+/// this reads, and the backend it verifies against. So the id names both. Two
+/// builds of the same source answer every triple identically and share an id; a
+/// moved zinc pin does not, which is what
+/// `ChainSettings.predicateVerifierId` needs in order to turn a node running the
+/// wrong verifier into a loud refusal rather than a quiet chain split.
+#[no_mangle]
+pub extern "C" fn zkfol_verifier_id() -> *const std::os::raw::c_char {
+    static ID: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+
+    ID.get_or_init(|| {
+        std::ffi::CString::new(format!("zkfol-statement-v{VERSION}/{}", crate::BACKEND))
+            .expect("the id has no interior nul")
+    })
+    .as_ptr()
 }
 
 #[cfg(test)]
@@ -380,6 +410,10 @@ mod tests {
             let mut last_byte = statement.clone();
             let last = last_byte.len() - 1;
             last_byte[last] ^= 1;
+
+            // Beside the statement, so the JVM side can be handed a real pair without
+            // a quarter megabyte of hex being checked into the node repository.
+            std::fs::write(path.with_extension("proof"), &proof).unwrap();
 
             println!(
                 "{name:>24}  stmt {:>6}  proof {:>7}  final byte altered: {}",

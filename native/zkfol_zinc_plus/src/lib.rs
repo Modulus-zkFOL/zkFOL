@@ -29,7 +29,7 @@ use config::{
 };
 use runtime::{Op, RuntimeUair, Selected, Spec, Tie, SPEC};
 
-const BACKEND: &str = "zinc-plus-66776a3";
+pub(crate) const BACKEND: &str = "zinc-plus-66776a3";
 
 #[derive(rustler::NifMap)]
 struct PcsParams {

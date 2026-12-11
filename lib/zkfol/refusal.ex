@@ -156,6 +156,18 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "publicity is the act's, and the statement already claims #{inspect(claims)}"}
 
+  defp said({:binding_not_one_cell, %{bindings: bindings, opened: opened}}),
+    do:
+      {:restructure,
+       "#{bindings} bindings open the cells #{inspect(opened)}; a fact takes one cell " <>
+         "of its own, on a scalar parameter bound once"}
+
+  defp said({:fact_unread, %{claim: claim, fact: fact}}),
+    do:
+      {:restructure,
+       "nothing reads #{claim}, so the rule holds whatever #{inspect(fact)} is; " <>
+         "constrain it or leave it unbound"}
+
   defp said({:not_a_fact, %{fact: fact}}),
     do: {:restructure, "#{inspect(fact)} is no fact a node derives from a transaction"}
 

@@ -21,7 +21,8 @@ for module <-
         Examples.EPassed,
         Examples.EFol,
         Examples.EForgery,
-        Examples.EContext
+        Examples.EContext,
+        Examples.EContract
       ] ++ bench do
   Module.create(
     Module.concat(module, Test),

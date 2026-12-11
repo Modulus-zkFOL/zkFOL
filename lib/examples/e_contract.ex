@@ -23,6 +23,9 @@ defmodule Examples.EContract do
   @floor 10_000_000
   @period 720
 
+  # What the box of `a_box_that_moves_whole/0` holds: one coin.
+  @held 1_000_000_000
+
   # Stand-ins for three Blake2b256 digests, as the eight words a node splits one into.
   @payee for k <- 1..8, do: 0x9000_0000 + k * 7919
   @script for k <- 1..8, do: 0x1000_0000 + k
@@ -117,6 +120,40 @@ defmodule Examples.EContract do
   @spec closing(pos_integer(), pos_integer(), pos_integer()) :: [non_neg_integer()]
   def closing(h, v, nx) do
     [h, v, nx] ++ @script ++ @box ++ [v, 0] ++ @payee ++ @box ++ [0] ++ zeros() ++ zeros()
+  end
+
+  @doc """
+  I am the smallest contract worth the name: a box whose whole value moves to output 0.
+
+  Two facts and the presence, and no hash among them, so the node's tests can make a
+  real transaction these facts are true of and spend a real box under this rule. A
+  transaction that moves one nanocoin less is another context, and nothing derives it.
+  """
+  @spec a_box_that_moves_whole() :: Contract.t()
+  example a_box_that_moves_whole do
+    whole =
+      rel :whole do
+        whole(v, av) do
+          av = v
+        end
+      end
+
+    moved = fn av ->
+      Pipeline.run(Pipeline.default(), %Statement{rels: [whole], args: [@held, av]})
+    end
+
+    assert {:ok, statement, _trace} = moved.(@held)
+    assert {:error, Zkfol.Witness, {:no_answer, %{relation: :whole}}, _trace} = moved.(@held - 1)
+
+    {:ok, contract} = Contract.build(statement, v: {:value, :self}, av: {:value, {:output, 0}})
+
+    assert contract.facts == [
+             {:one, 1},
+             {{:value, :self}, @held},
+             {{:value, {:output, 0}}, @held}
+           ]
+
+    contract
   end
 
   @doc """

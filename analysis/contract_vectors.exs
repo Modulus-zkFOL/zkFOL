@@ -15,8 +15,10 @@
 #   proof         raw deflate, as the node's ProofCompression inflates it
 #
 # The first three are spends of one vesting box, two continuing and one closing, so their
-# rule, descriptor and commitment are the same bytes. The last binds no fact at all: its
-# descriptor is the presence alone.
+# rule, descriptor and commitment are the same bytes. The fourth binds no fact at all: its
+# descriptor is the presence alone. The last holds a box to moving whole to output 0, and
+# its facts are two values and no hash, so a node's test can build the transaction they
+# are true of.
 alias Examples.EContract
 
 deflated = fn proof ->
@@ -31,8 +33,9 @@ hex = &Base.encode16(&1, case: :lower)
 
 vectors =
   Enum.zip(
-    ~w(vest-continue vest-continue-later vest-close no-facts),
-    EContract.one_commitment_opens_every_spend() ++ [EContract.a_rule_absent_holds_for_anything()]
+    ~w(vest-continue vest-continue-later vest-close no-facts whole-value),
+    EContract.one_commitment_opens_every_spend() ++
+      [EContract.a_rule_absent_holds_for_anything(), EContract.a_box_that_moves_whole()]
   )
 
 path = System.get_env("VECTORS") || "/tmp/contract-vectors.txt"

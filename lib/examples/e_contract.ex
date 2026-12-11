@@ -20,6 +20,7 @@ defmodule Examples.EContract do
   alias Zkfol.Statement
 
   @cap 1_000_000_000_000
+  @floor 10_000_000
   @period 720
 
   # Stand-ins for three Blake2b256 digests, as the eight words a node splits one into.
@@ -32,31 +33,40 @@ defmodule Examples.EContract do
 
   A spend continues or closes, and either way not before the height the box's register
   names. Continuing pays exactly `cap` to `payee` and puts the remainder back under
-  this same script with the height moved on a `period`. Closing is for a box holding no
-  more than `cap`, and pays all of it. Each payment carries the id of the box it
-  answers to, so one payment cannot answer to two boxes.
+  this same script with the height moved on a `period`. Closing pays everything. Each
+  payment carries the id of the box it answers to, so one payment cannot answer to two
+  boxes.
 
-  The amounts are past a word, so `v <= cap` cannot be the comparison: its slack is
-  one 32 bit lookup. `mod/4` is the comparison that reaches: it holds only when
-  `cap - v` is a quotient word and a remainder word, which is `0 <= cap - v < 2^64`.
+  Which of the two a box does is its value's to say, never the spender's. A box that
+  would leave at least `floor` behind continues, and one holding less than `cap + floor`
+  closes. Without the floor a box holding a little more than `cap` could do neither:
+  the remainder would be under the least a box may hold, and closing was for `cap` or
+  less. So `floor` is set above the most that least can be, every remainder is a box
+  that can be spent in its turn, and the last payment alone is not exactly `cap`: it is
+  over or under by less than `floor`.
+
+  The amounts are past a word, so `v < cap + floor` cannot be a guard: a guard's slack
+  is one 32 bit lookup. `mod/4` is the comparison that reaches. It holds only when its
+  first argument is a quotient word and a remainder word, which is `0 <= e < 2^64`.
 
   A digest is eight parameters, and saying two of them agree is eight equations. The
   surface has no word for that, so those are appended as the goals they are.
   """
-  @spec vesting(pos_integer(), pos_integer(), [non_neg_integer()]) :: Rel.t()
-  def vesting(cap, period, payee) do
+  @spec vesting(pos_integer(), pos_integer(), pos_integer(), [non_neg_integer()]) :: Rel.t()
+  def vesting(cap, floor, period, payee) do
     scalars =
       rel :vest do
         vest(h, v, nx, av, anx, bv) do
           h >= nx
           bv = ^cap
           v = av + bv
+          _ = mod(av - ^floor, 4_294_967_296)
           anx = nx + ^period
         end
 
         vest(h, v, nx, av, anx, bv) do
           h >= nx
-          _ = mod(^cap - v, 4_294_967_296)
+          _ = mod(^(cap + floor - 1) - v, 4_294_967_296)
           av = v
         end
       end
@@ -75,7 +85,7 @@ defmodule Examples.EContract do
   end
 
   @doc """
-  I am what the node fills each parameter of `vesting/3` with, in the head's order.
+  I am what the node fills each parameter of `vesting/4` with, in the head's order.
 
   `s`, `i`, `v` and `nx` are the box being spent: its script, id, value and the height
   in its register. Output 0 is the remainder when continuing and the payment when
@@ -201,24 +211,31 @@ defmodule Examples.EContract do
   end
 
   @doc """
-  I am the rule's two inequalities at their edges: at the height and one short of it,
-  at the cap and one past it.
+  I am the rule's inequalities at their edges: at the height and one short of it, and
+  on either side of `cap + floor`, where a box stops continuing and starts closing.
 
-  The amounts differ by far more than 2^32 in both directions, so what refuses a box
-  of more than the cap is `mod/4` and not a slack that happened to fit a word.
+  One below it the box closes and does not continue; at it the box continues, leaving
+  exactly the floor, and does not close. The amounts are compared across far more than
+  2^32 both ways, so what refuses is `mod/4` and not a slack that happened to fit a word.
   """
   @spec the_inequalities_hold_at_their_edges() :: Refusal.t()
   example the_inequalities_hold_at_their_edges do
-    assert {:ok, _at_the_height, _trace} = solve(continuing(900, 5 * @cap, 900))
-    assert {:ok, _at_the_cap, _trace} = solve(closing(9000, @cap, 2340))
-    assert {:ok, _far_under, _trace} = solve(closing(9000, 1, 2340))
+    for context <- [
+          continuing(900, 5 * @cap, 900),
+          continuing(1000, @cap + @floor, 900),
+          closing(9000, @cap + @floor - 1, 2340),
+          closing(9000, 1, 2340)
+        ] do
+      assert {:ok, _spends, _trace} = solve(context)
+    end
 
     assert [refusal] =
              Enum.uniq(
                for context <- [
                      continuing(899, 5 * @cap, 900),
                      closing(2339, @cap, 2340),
-                     closing(9000, @cap + 1, 2340),
+                     continuing(1000, @cap + @floor - 1, 900),
+                     closing(9000, @cap + @floor, 2340),
                      closing(9000, 3 * @cap, 2340)
                    ] do
                  assert {:error, Zkfol.Witness, refusal, _trace} = solve(context)
@@ -331,7 +348,7 @@ defmodule Examples.EContract do
           {:ok, Statement.t(), list()} | {:error, module(), Refusal.t(), list()}
   defp solve(context) do
     Pipeline.run(Pipeline.default(), %Statement{
-      rels: [vesting(@cap, @period, @payee)],
+      rels: [vesting(@cap, @floor, @period, @payee)],
       args: context
     })
   end

@@ -20,7 +20,8 @@ for module <-
         Examples.ESudoku,
         Examples.EPassed,
         Examples.EFol,
-        Examples.EForgery
+        Examples.EForgery,
+        Examples.EContext
       ] ++ bench do
   Module.create(
     Module.concat(module, Test),

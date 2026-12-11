@@ -156,6 +156,9 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "publicity is the act's, and the statement already claims #{inspect(claims)}"}
 
+  defp said({:not_a_fact, %{fact: fact}}),
+    do: {:restructure, "#{inspect(fact)} is no fact a node derives from a transaction"}
+
   defp said({:precedes_base_case, %{n: n, base: base}}),
     do: {:out_of_range, "n=#{n} precedes the base case index #{base}"}
 
@@ -196,6 +199,9 @@ defmodule Zkfol.Refusal do
     do:
       {:out_of_range,
        "the statement declares a trace of #{declared} columns; the witness stands #{stood}"}
+
+  defp said({:fact_count_outside_descriptor, %{facts: facts, most: most}}),
+    do: {:out_of_range, "a descriptor lists 1 to #{most} facts, not #{facts}"}
 
   defp said({:witness_unsatisfies_schedule, %{column: x}}),
     do: {:false_statement, "the witness does not satisfy the scheduled statement at column #{x}"}

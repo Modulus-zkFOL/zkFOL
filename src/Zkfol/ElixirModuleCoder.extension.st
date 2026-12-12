@@ -2,35 +2,35 @@ Extension { #name : 'ElixirModuleCoder' }
 
 { #category : '*Zkfol' }
 ElixirModuleCoder >> gtPassViewFor: aView context: aContext [
-	"The module I edit as the pass it may be: every journaled run whose
-	 route carried it, with its define id, each opening as the full
-	 act's pipeline off the log, the play button replaying it from the
-	 receipt the log rebuilds. A module that is no pass, or a bridge
-	 that cannot answer, shows no tab: the one guarded degrade. Row
-	 fields come straight off the feed; a feed missing them is a broken
-	 log and should look broken."
+	"Every run whose pipeline carried the module I edit, one row per run
+	 id. Each column is its own query on the log; opening a row opens the
+	 run itself, which carries the pipeline and every other view."
 	<gtElixirModuleView>
-	| fetch feed |
-	fetch := [ :source | BeamProxyObject plainFetch: source through: self application ].
-	feed := fetch value: 'Zkfol.Face.pass(Zkfol.Log.snapshot(), ' , self moduleName , ')'.
-	((feed isKindOf: Dictionary) and: [ (feed at: #implements) == true ])
-		ifFalse: [ ^ aView empty ].
+	| app eval ids |
+	app := self application.
+	app ifNil: [ ^ aView empty ].
+	eval := [ :source | app evaluateAndWait: source ].
+	ids := (eval value: 'Zkfol.Log.module_runs(' , self moduleName , ')') asList.
+	ids isEmpty ifTrue: [ ^ aView empty ].
 	^ aView columnedList
 		title: 'Pass';
 		priority: 22;
-		items: [ feed at: #acts ];
-		column: 'Id' text: [ :a | (a at: #defined) printString ] width: 50;
-		column: 'Route' text: [ :a | (a at: #route) asString ] width: 180;
-		column: '' text: [ :a |
-			(a at: #verdict)
-				ifNil: [ (a at: #settled) asString ]
-				ifNotNil: [ :verdict | verdict asString , ' · ' , (a at: #settled) asString ] ];
-		send: [ :a |
-			| id act |
-			id := (a at: #defined) printString.
-			act := fetch value: 'Zkfol.Face.act_at(Zkfol.Log.snapshot(), ' , id , ')'.
-			(ZkfolPipelineModel onAct: ((act isKindOf: Dictionary) ifTrue: [ act ] ifFalse: [ nil ]))
-				replaySpawner: [ self application evaluateAndWait:
-					'Zkfol.Log.Ran.replay(Zkfol.Log.Ran.at(Zkfol.Log.snapshot(), ' , id , '))' ];
-				yourself ]
+		items: [ ids ];
+		column: 'Id' text: [ :id | id printString ] width: 50;
+		column: 'Route' text: [ :id |
+			(eval value: 'elem(Zkfol.Log.define(' , id printString , '), 1)') symbol asString ] width: 180;
+		column: 'Outcome' text: [ :id | self outcomeOf: id through: eval ];
+		send: [ :id | eval value: 'Zkfol.Log.Run.at(Zkfol.Log.snapshot(), ' , id printString , ')' ]
+]
+
+{ #category : '*Zkfol' }
+ElixirModuleCoder >> outcomeOf: anId through: anEvalBlock [
+	"Proved, or the message of what refused the run, or nothing settled yet."
+	| id |
+	id := anId printString.
+	(anEvalBlock value: 'Zkfol.Log.report(' , id , ') != nil') = true
+		ifTrue: [ ^ 'proved' ].
+	^ (anEvalBlock value:
+		'case Zkfol.Log.refusal(' , id , ') do nil -> "unsettled"; r -> Zkfol.Refusal.message(r) end')
+		asString
 ]

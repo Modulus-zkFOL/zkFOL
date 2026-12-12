@@ -5,6 +5,7 @@ defmodule Examples.EProgramSpace do
 
   import ExUnit.Assertions
 
+  alias Examples.EAst
   alias Examples.EForgery
   alias Zkfol.Al
   alias Zkfol.Alloc
@@ -22,18 +23,19 @@ defmodule Examples.EProgramSpace do
   @typedoc "One program: the choices that named it, its relations root first, its arguments."
   @type program :: {String.t(), [Rel.t()], [Statement.datum() | :_]}
 
-  @typedoc "One stage of a program: the choice that named it and the relations it stands on."
-  @type stage :: {String.t(), [Rel.t()]}
+  @typedoc "One stage: the choice that named it, its relations, the cells it adds to its bank (nil folds it)."
+  @type stage :: {String.t(), [Rel.t()], non_neg_integer() | nil}
 
   @doc "I am every composition the grammar writes, each named by its stages."
   @spec space() :: [program()]
   def space() do
-    for {producer, prod, datum} <- producers(),
-        {middle, mid} <- [{"", []} | banks(:m)],
-        {consumer, con} <- consumers() do
+    for {producer, prod, datum, n} <- producers(),
+        {middle, mid, k1} <- [{"", [], 0} | banks(:s2)],
+        {consumer, con, k2} <- consumers() do
       stages = for rels <- [prod, mid, con], rels != [], do: hd(rels).name
       label = [producer, middle, consumer] |> Enum.reject(&(&1 == "")) |> Enum.join(" -> ")
-      {label, [chain(stages) | prod ++ mid ++ con], [datum, :_]}
+      returned = if k1 && k2, do: [n + k1 + k2]
+      {label, [chain(stages, [dimensions(datum), returned]) | prod ++ mid ++ con], [datum, :_]}
     end
   end
 
@@ -72,11 +74,7 @@ defmodule Examples.EProgramSpace do
 
       {:ok, [{_name, row, column} | _cells]} = Lay.claims(lay, [2])
 
-      forged =
-        witness
-        |> Interpretation.rows()
-        |> List.update_at(row - 1, &List.replace_at(&1, column - 1, 1))
-        |> Interpretation.new()
+      forged = EAst.tamper(witness, row, column, 1)
 
       refute Semantics.valid?(linked, forged)
       assert {:error, _refusal} = Prover.prove(linked, forged)
@@ -102,50 +100,59 @@ defmodule Examples.EProgramSpace do
   @spec banks(atom()) :: [stage()]
   defp banks(tag) do
     [
-      {"walk1", [walker(tag, 1, :self)]},
-      {"walk2", [walker(tag, 2, :self)]},
-      {"walk1>2", handoff(tag, 1, 2)},
-      {"carried9", [carried(tag, [9])]},
-      {"mapped", mapped(tag)},
-      {"guarded", [guarded(walker(tag, 1, :self))]}
+      {"walk1", [walker(tag, 1, :self)], 0},
+      {"walk2", [walker(tag, 2, :self)], 0},
+      {"walk1>2", handoff(tag, 1, 2), 0},
+      {"carried9", [carried(tag, [9])], 1},
+      {"mapped", mapped(tag), 0},
+      {"guarded", [guarded(walker(tag, 1, :self))], 0}
     ]
   end
 
-  @spec producers() :: [{String.t(), [Rel.t()], Statement.datum()}]
+  # A producer names the length of the bank it makes.
+  @spec producers() :: [{String.t(), [Rel.t()], Statement.datum(), pos_integer()}]
   defp producers() do
     bank = [1, 2, 3, 4]
 
     [
-      {"walk1", [walker(:p, 1, :self)], bank},
-      {"walk2", [walker(:p, 2, :self)], bank},
-      {"walk2>1", handoff(:p, 2, 1), bank},
-      {"matrix", [matrix_rows(:p)], [[1, 2], [3, 4]]},
-      {"table0", [table(:p, 0)], 3},
-      {"table1", [table(:p, 1)], 3},
-      {"shifted", shifted(:p), 3},
-      {"reduced", [reduced(:p)], 5}
+      {"walk1", [walker(:s1, 1, :self)], bank, 4},
+      {"walk2", [walker(:s1, 2, :self)], bank, 4},
+      {"walk2>1", handoff(:s1, 2, 1), bank, 4},
+      {"matrix", [matrix_rows(:s1)], [[1, 2], [3, 4]], 2},
+      {"table0", [table(:s1, 0)], 3, 3},
+      {"table1", [table(:s1, 1)], 3, 2},
+      {"shifted", shifted(:s1), 3, 3},
+      {"reduced", [reduced(:s1)], 5, 10}
     ]
   end
 
   @spec consumers() :: [stage()]
   defp consumers() do
-    banks(:c) ++
+    banks(:s3) ++
       [
-        {"carried98", [carried(:c, [9, 8])]},
-        {"summed", [summed(:c, :after)]},
-        {"summed ahead", [summed(:c, :ahead)]},
-        {"cell2", [cell_of(:c, :literal)]},
-        {"cell1+1", [cell_of(:c, :computed)]},
-        {"hopped", hopped(:c)}
+        {"carried98", [carried(:s3, [9, 8])], 2},
+        {"summed", [summed(:s3, :after)], nil},
+        {"summed ahead", [summed(:s3, :ahead)], nil},
+        {"cell2", [cell_of(:s3, :literal)], nil},
+        {"cell1+1", [cell_of(:s3, :computed)], nil},
+        {"hopped", hopped(:s3), nil}
       ]
   end
 
-  # The root: each stage handed what the stage before it made.
-  @spec chain([atom()]) :: Rel.t()
-  defp chain(stages) do
+  # The root: each stage handed what the stage before it made. The root declares the banks it
+  # takes and returns; a declared local would only add cells beside the stage that fills it.
+  @spec chain([atom()], [[pos_integer()] | nil]) :: Rel.t()
+  defp chain(stages, dims) do
     ports = for k <- 0..length(stages), do: v(:"v#{k}")
     body = for {stage, k} <- Enum.with_index(stages), do: {:call, stage, Enum.slice(ports, k, 2)}
-    rel(:main, [{[hd(ports), List.last(ports)], body}])
+    params = [hd(ports), List.last(ports)]
+
+    declared =
+      for {port, dims} <- Enum.zip(params, dims),
+          dims != nil,
+          do: {:call, &Zkfol.FOL.array/0, [bracket(dims, nil), port]}
+
+    rel(:main, [{params, body ++ declared}])
   end
 
   ############################################################
@@ -215,8 +222,9 @@ defmodule Examples.EProgramSpace do
       {[base, nil], []},
       {[v(:x), bracket([:v], v(:t))],
        [
-         {:call, :gt, [v(:x), base, v(:_s0)]},
-         {:call, name, [{:add, v(:x), -1}, v(:t)]},
+         {:call, &Zkfol.Prims.gt/0, [v(:x), base]},
+         {:eq, v(:x1), {:add, v(:x), -1}},
+         {:call, name, [v(:x1), v(:t)]},
          {:eq, v(:v), {:add, v(:x), v(:x)}}
        ]}
     ])
@@ -232,9 +240,10 @@ defmodule Examples.EProgramSpace do
         {[1, bracket([10], nil)], []},
         {[v(:x), bracket([:v], v(:t))],
          [
-           {:call, :gt, [v(:x), 1, v(:_s0)]},
-           {:call, name, [{:add, v(:x), -1}, v(:t)]},
-           {:call, facts, [{:add, v(:x), -1}, v(:v)]}
+           {:call, &Zkfol.Prims.gt/0, [v(:x), 1]},
+           {:eq, v(:x1), {:add, v(:x), -1}},
+           {:call, name, [v(:x1), v(:t)]},
+           {:call, facts, [v(:x1), v(:v)]}
          ]}
       ]),
       rel(facts, for({x, y} <- [{1, 10}, {2, 20}, {3, 30}, {4, 40}], do: {[x, y], []}))
@@ -249,12 +258,13 @@ defmodule Examples.EProgramSpace do
       {[2, bracket([1, 0, 1, 0], nil)], []},
       {[v(:x), bracket([:v, :q, :a, :i, :b, :j], v(:t))],
        [
-         {:call, :gt, [v(:x), 2, v(:_s0)]},
-         {:call, name, [{:add, v(:x), -1}, bracket([:a, :i, :b, :j], v(:t))]},
+         {:call, &Zkfol.Prims.gt/0, [v(:x), 2]},
+         {:eq, v(:x1), {:add, v(:x), -1}},
+         {:call, name, [v(:x1), bracket([:a, :i, :b, :j], v(:t))]},
          {:eq, {:add, v(:a), v(:b)}, {:add, {:mul, v(:q), 7919}, v(:v)}},
-         {:call, :lt, [v(:v), 7919, v(:_s1)]},
-         {:call, :gt, [{:add, v(:v), 1}, 0, v(:_s2)]},
-         {:call, :gt, [{:add, v(:q), 1}, 0, v(:_s3)]}
+         {:call, &Zkfol.Prims.lt/0, [v(:v), 7919]},
+         {:call, &Zkfol.Prims.gt/0, [{:add, v(:v), 1}, 0]},
+         {:call, &Zkfol.Prims.gt/0, [{:add, v(:q), 1}, 0]}
        ]}
     ])
   end
@@ -262,12 +272,13 @@ defmodule Examples.EProgramSpace do
   # A cell read off the bank: at a literal index, or at one the body computes.
   @spec cell_of(atom(), :literal | :computed) :: Rel.t()
   defp cell_of(name, :literal),
-    do: rel(name, [{[v(:xs), v(:v)], [{:call, :nth, [2, v(:xs), v(:v)]}]}])
+    do: rel(name, [{[v(:xs), v(:v)], [{:call, &Zkfol.Prims.nth/0, [2, v(:xs), v(:v)]}]}])
 
   defp cell_of(name, :computed),
     do:
       rel(name, [
-        {[v(:xs), v(:v)], [{:eq, v(:k), {:add, 1, 1}}, {:call, :nth, [v(:k), v(:xs), v(:v)]}]}
+        {[v(:xs), v(:v)],
+         [{:eq, v(:k), {:add, 1, 1}}, {:call, &Zkfol.Prims.nth/0, [v(:k), v(:xs), v(:v)]}]}
       ])
 
   # A chain no column counts: a cell of the bank aims a walk that reaches itself.
@@ -279,8 +290,8 @@ defmodule Examples.EProgramSpace do
       rel(name, [
         {[v(:xs), v(:r)],
          [
-           {:call, :nth, [1, v(:xs), v(:h)]},
-           {:call, :mod, [v(:h), 3, v(:k), v(:_q0)]},
+           {:call, &Zkfol.Prims.nth/0, [1, v(:xs), v(:h)]},
+           {:call, &Zkfol.Prims.mod/0, [v(:h), 3, v(:k)]},
            {:call, down, [v(:k), v(:r)]}
          ]}
       ]),
@@ -288,7 +299,7 @@ defmodule Examples.EProgramSpace do
         {[0, 0], []},
         {[v(:x), v(:r)],
          [
-           {:call, :gt, [v(:x), 0, v(:_s0)]},
+           {:call, &Zkfol.Prims.gt/0, [v(:x), 0]},
            {:eq, v(:y), {:add, v(:x), -1}},
            {:call, down, [v(:y), v(:z)]},
            {:eq, v(:r), {:add, v(:z), 1}}
@@ -304,11 +315,11 @@ defmodule Examples.EProgramSpace do
     succ = :"#{name}_succ"
 
     [
-      rel(name, [{[v(:xs), v(:ys)], [{:call, each, [v(:xs), v(succ), v(:ys)]}]}]),
+      rel(name, [{[v(:xs), v(:ys)], [{:call, each, [v(:xs), {:papply, succ, []}, v(:ys)]}]}]),
       rel(each, [
         {[nil, v(:_r), nil], []},
         {[bracket([:h], v(:t)), v(:r), bracket([:g], v(:s))],
-         [{:call, :r, [v(:h), v(:g)]}, {:call, each, [v(:t), v(:r), v(:s)]}]}
+         [{:call, {:var, :r}, [v(:h), v(:g)]}, {:call, each, [v(:t), v(:r), v(:s)]}]}
       ]),
       rel(succ, [{[v(:x), v(:y)], [{:eq, v(:y), {:add, v(:x), 1}}]}])
     ]
@@ -320,8 +331,15 @@ defmodule Examples.EProgramSpace do
     do: %{rel | clauses: for({head, body} <- clauses, do: {head, body ++ compared(head)})}
 
   @spec compared([Term.t()]) :: [Term.goal()]
-  defp compared([{:cons, {:var, x}, _rest} | _args]), do: [{:call, :gt, [v(x), 0, v(:_s0)]}]
+  defp compared([{:cons, {:var, x}, _rest} | _args]),
+    do: [{:call, &Zkfol.Prims.gt/0, [v(x), 0]}]
+
   defp compared(_head), do: []
+
+  @spec dimensions(Statement.datum()) :: [pos_integer()] | nil
+  defp dimensions([row | _] = rows) when is_list(row), do: [length(rows), length(row)]
+  defp dimensions(cells) when is_list(cells), do: [length(cells)]
+  defp dimensions(_scalar), do: nil
 
   @spec rel(atom(), [{[Term.t()], [Term.goal()]}]) :: Rel.t()
   defp rel(name, clauses),
@@ -344,7 +362,7 @@ defmodule Examples.EProgramSpace do
          :ok <- columns(statement),
          :ok <- swept(statement),
          :ok <- placed(statement),
-         :ok <- proved(rels, args, proving),
+         :ok <- proved(statement, proving),
          do: nil
   end
 
@@ -353,7 +371,7 @@ defmodule Examples.EProgramSpace do
   defp solved(rels, args) do
     ran = Zkfol.emit(rels, args: args)
 
-    case {Log.Ran.final_stage(ran), Log.refusal(Log.snapshot(), ran)} do
+    case {Log.Run.final_stage(ran), Log.refusal(Log.snapshot(), ran)} do
       {%Statement{stage: %Statement.Solved{}} = statement, _none} -> statement
       {_short, {:no_answer, _detail}} -> nil
       {_short, refusal} -> {:unsolved, refusal}
@@ -387,16 +405,15 @@ defmodule Examples.EProgramSpace do
     end
   end
 
-  @spec proved([Rel.t()], [Statement.datum() | :_], boolean()) :: :ok | {:unproved, term()}
-  defp proved(_rels, _args, false), do: :ok
+  @spec proved(Statement.t(), boolean()) :: :ok | {:unproved, term()}
+  defp proved(_statement, false), do: :ok
 
-  defp proved(rels, args, true) do
-    ran = Zkfol.compile(rels, args: args)
-    snap = Log.snapshot()
-
-    case Log.report(snap, ran) do
-      %Prover.Report{} -> :ok
-      _none -> {:unproved, Log.refusal(snap, ran)}
+  defp proved(statement, true) do
+    case Prover.prove(Statement.pred(statement), Statement.witness(statement),
+           claims: Statement.claims(statement)
+         ) do
+      {:ok, %Prover.Report{}, _id} -> :ok
+      {:error, refusal} -> {:unproved, refusal}
     end
   end
 

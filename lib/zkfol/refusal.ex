@@ -71,36 +71,8 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "the route stopped at #{inspect(stage)}, before the lowering: nothing to prove or emit"}
 
-  defp said({:not_an_index_relation, %{relation: name, arity: arity}}),
-    do: {:restructure, "#{name}/#{arity} is not a relation between an index and one value"}
-
-  defp said({:facts_not_consecutive, %{indices: indices}}),
-    do:
-      {:restructure,
-       "an order-2 recurrence needs facts at two consecutive indices, got #{inspect(indices)}"}
-
-  defp said({:fact_not_ground, %{fact: fact}}),
-    do: {:restructure, "a base fact is a ground index and value, got #{inspect(fact)}"}
-
-  defp said({:step_clauses, %{clauses: n}}),
-    do: {:restructure, "#{n} step clauses; need exactly one"}
-
-  defp said({:step_head_not_indexed, %{head: head}}),
-    do: {:restructure, "the step head is an index and a value, not #{inspect(head)}"}
-
-  defp said({:step_beyond_history, %{extra: vars}}),
-    do: {:restructure, "the step combines more than the history: #{inspect(vars)}"}
-
-  defp said({:step_needs_an_equation, _detail}),
-    do: {:restructure, "the step needs one equation defining its value"}
-
-  defp said({:not_order_two, %{offsets: offsets}}),
-    do:
-      {:restructure,
-       "an order-2 recurrence calls itself once and twice back, got #{inspect(offsets)}"}
-
-  defp said({:step_not_linear, %{term: term}}),
-    do: {:restructure, "the step is not a linear combination of the history: #{inspect(term)}"}
+  defp said({:not_a_recurrence, %{relation: name}}),
+    do: {:restructure, "#{name} is not an order-2 linear recurrence"}
 
   defp said({:no_relations, _detail}),
     do: {:restructure, "the statement carries no relations; supply its witness instead"}
@@ -110,9 +82,6 @@ defmodule Zkfol.Refusal do
 
   defp said({:unbound_variable, %{goals: goals}}),
     do: {:restructure, "the goals #{inspect(goals)} name a variable no clause binds"}
-
-  defp said({:unbound_variable, %{equation: {a, b}}}),
-    do: {:restructure, "the equation #{inspect(a)} = #{inspect(b)} binds no variable"}
 
   defp said({:relation_not_in_scope, %{relation: name}}),
     do: {:restructure, "the relation #{name} is not in scope"}
@@ -126,15 +95,6 @@ defmodule Zkfol.Refusal do
   defp said({:unliftable_term, %{term: term}}),
     do: {:restructure, "no clause lowers the term #{inspect(term)}"}
 
-  defp said({:unroll_budget, %{relation: name}}),
-    do: {:restructure, "saying #{name} in place ran past the unroll budget; no clause of it ends"}
-
-  defp said({:unliftable_count, %{}}),
-    do: {:restructure, "the call's count lifts to no frame, and no pointer stands for it"}
-
-  defp said({:symbol_not_allocated, %{symbol: sym}}),
-    do: {:restructure, "the bank #{sym} stands on no member"}
-
   defp said({:head_not_a_column, %{head: head}}),
     do:
       {:restructure,
@@ -142,9 +102,6 @@ defmodule Zkfol.Refusal do
 
   defp said({:arguments_exceed_rows, %{args: args, rows: rows}}),
     do: {:restructure, "#{args} arguments for a relation of #{rows} rows"}
-
-  defp said({:len_needs_a_bound_count, %{}}),
-    do: {:restructure, "len is the trace length, which only a bound count names"}
 
   defp said({:residue, %{answer: answer}}),
     do:
@@ -181,14 +138,23 @@ defmodule Zkfol.Refusal do
     do:
       {:out_of_range, "pointer row #{row} leaves the matrix: a composed read needs 1 <= A <= len"}
 
+  defp said({:claim_outside_witness, %{claim: claim, row: nil, column: nil}}),
+    do: {:out_of_range, "#{inspect(claim)} is not a claim on a witness cell"}
+
   defp said({:claim_outside_witness, %{claim: name, row: row, column: x}}),
-    do: {:out_of_range, "claim #{inspect(name)} names cell (#{row}, #{x}) outside the witness"}
+    do: {:out_of_range, "claim #{inspect(name)} cannot open cell (#{row}, #{x}) in the witness"}
 
   defp said({:beyond_the_rows, %{relation: name}}),
     do: {:out_of_range, "a claim on #{name} reaches beyond the rows it stands on"}
 
   defp said({:beyond_the_rows, %{sequence: seq}}),
     do: {:out_of_range, "a claim on the sequence #{seq} reaches beyond the cells it holds"}
+
+  defp said({:selection_changes_claim, %{claim: name, row: row, column: x}}),
+    do:
+      {:restructure,
+       "the unconditional selection would change #{name} at (#{row}, #{x}); " <>
+         "this opening needs a conditional lookup"}
 
   defp said({:selection_outside_trace, %{cell: cell, column: x}}),
     do: {:out_of_range, "no selection names #{inspect(cell)} at column #{x}: outside the trace"}

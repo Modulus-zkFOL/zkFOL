@@ -2,7 +2,7 @@ defmodule Examples.EAl do
   @moduledoc "I am the statement running as clauses: the derivation is the witness."
 
   use ExExample
-  use Zkfol.Lang
+  use Zkfol
 
   import ExUnit.Assertions
 
@@ -12,6 +12,7 @@ defmodule Examples.EAl do
   alias Zkfol.Interpretation
   alias Zkfol.Pipeline
   alias Zkfol.Prover
+  alias Zkfol.Query
   alias Zkfol.Refusal
   alias Zkfol.Statement
   alias Zkfol.Uair
@@ -26,18 +27,80 @@ defmodule Examples.EAl do
   defrel tab(3, 40)
   defrel tab(4, 40)
 
+  @doc "One installed relation accepts successive calls with different arguments."
+  @spec installed_program() :: AL.Object.t()
+  example installed_program do
+    {:ok, program, source} = Al.install(tab(), [1, :_], [])
+
+    for args <- [[1, 10], [3, 40]] do
+      assert {:ok, %AL.JAM.State{}} = Al.invoke(program, %{source | args: args})
+    end
+
+    assert {:no, _reason} = Al.invoke(program, %{source | args: [1, 40]})
+    assert :ok = Al.close(program)
+    program
+  end
+
+  @doc "The installed AL clause keeps a call before the equation that follows it."
+  @spec source_order() :: String.t()
+  example source_order do
+    {:ok, query} = Query.open(pick(), [1, :_], [])
+
+    [_, source] =
+      query.program.id
+      |> AL.Source.method_sources(%AL.Branch{id: query.program.branch})
+      |> Enum.find(fn [name, _source] -> name == "rel:pick" end)
+
+    {:ok, %AL.Syntax.Result{program: [_clear, definition]}} = AL.Syntax.parse(source <> ".")
+    %AL.Goal.OApply{method_id: :defmethod, args: [_object, _name, _head, body]} = definition
+    assert [%AL.Goal.Send{method: method}, %AL.Goal.Eq{}] = body
+    assert method == Al.method(:tab)
+    assert {:ok, [1, 41]} = Query.next(query)
+    assert :ok = Query.close(query)
+    source
+  end
+
+  @doc "An arithmetic argument stays an AL term; an explicit equation supplies its value."
+  @spec arithmetic_arguments() :: [Query.outcome()]
+  example arithmetic_arguments do
+    expression =
+      rel do
+        expression(x, v) do
+          tab(x + 1, v)
+        end
+      end
+
+    evaluated =
+      rel do
+        evaluated(x, v) do
+          x1 = x + 1
+          tab(x1, v)
+        end
+      end
+
+    for {relation, expected} <- [{expression, :exhausted}, {evaluated, {:ok, [2, 40]}}] do
+      {:ok, query} = Query.open(relation, [2, :_], [])
+      answer = Query.next(query)
+      Query.close(query)
+      assert answer == expected
+      answer
+    end
+  end
+
   defrel odd(1, 1)
 
   defrel odd(x, v) do
     x > 1
-    even(x - 1, v)
+    x1 = x - 1
+    even(x1, v)
   end
 
   defrel even(1, 0)
 
   defrel even(x, v) do
     x > 1
-    odd(x - 1, v)
+    x1 = x - 1
+    odd(x1, v)
   end
 
   defrel pairs(1, 3, 5)
@@ -74,14 +137,16 @@ defmodule Examples.EAl do
 
   defrel forked(x, v) do
     x > 1
-    forked(x - 1, w)
+    x1 = x - 1
+    forked(x1, w)
     v = w + 1
     v < 100
   end
 
   defrel forked(x, v) do
     x > 1
-    forked(x - 1, w)
+    x1 = x - 1
+    forked(x1, w)
     v = w + 10
     v < 1000
   end
@@ -90,12 +155,13 @@ defmodule Examples.EAl do
 
   defrel regsm(x, a, c) do
     x > 1
-    regsm(x - 1, b, a)
-    c = mod(a + b, 7919)
+    x1 = x - 1
+    regsm(x1, b, a)
+    mod(a + b, 7919, c)
   end
 
   defrel shifty(m, x, v) do
-    v = mod(x, m)
+    mod(x, m, v)
   end
 
   defrel collatz_next(x, y) do
@@ -106,6 +172,35 @@ defmodule Examples.EAl do
   defrel collatz_next(x, y) do
     x = 2 * k + 1
     y = 3 * x + 1
+  end
+
+  @doc "I give two names to the same value, without restricting it to a number."
+  @spec variable_alias() :: Zkfol.Lang.Rel.t()
+  example variable_alias do
+    rel do
+      variable_alias(x, y) do
+        y = x
+      end
+    end
+  end
+
+  @doc "I resolve the alias in either direction for scalars, empty lists and nested lists."
+  @spec aliased_values() :: Zkfol.Derivation.t()
+  example aliased_values do
+    relation = variable_alias()
+
+    derivations =
+      for value <- [7, [], [1, [2, 3]]], args <- [[value, :_], [:_, value]] do
+        {:ok, derivation} = Al.derived(relation, args)
+
+        assert Zkfol.Derivation.root(derivation, relation.name) ==
+                 {relation.name, [value, value]}
+
+        derivation
+      end
+
+    assert {:error, {:no_answer, _}} = Al.derived(relation, [[1], [2]])
+    List.last(derivations)
   end
 
   @doc "I bind nothing, spelled two ways, so the first count answers."
@@ -132,13 +227,24 @@ defmodule Examples.EAl do
   @doc "A value aims the pointer: the call reads the column another row names."
   @spec hop_rel() :: Zkfol.Lang.Rel.t()
   example hop_rel do
-    rel :hop do
+    rel do
       hop(1, 1)
 
       hop(x, v) do
         x > 0
-        hop(v - 1, w)
+        v1 = v - 1
+        hop(v1, w)
         v = w + 1
+      end
+    end
+  end
+
+  @doc "I call `hop` from another relation, so `hop` is not the root and still uses pointers."
+  @spec hopped_rel() :: Zkfol.Lang.Rel.t()
+  example hopped_rel do
+    rel do
+      hopped(x, v) do
+        hop_rel(x, v)
       end
     end
   end
@@ -147,21 +253,19 @@ defmodule Examples.EAl do
   @spec composed_hop_emits() :: Uair.t()
   example composed_hop_emits do
     {:ok, statement, _trace} =
-      Zkfol.Pipeline.run(Zkfol.Pipeline.default(), %Statement{rels: [hop_rel()], args: [5]})
+      Zkfol.Pipeline.run(Zkfol.Pipeline.default(), %Statement{rels: [hopped_rel()], args: [5]})
 
     witness = Statement.witness(statement)
     {:ok, uair} = Uair.emit(Statement.pred(statement), witness)
     len = Interpretation.len(witness)
 
-    assert Enum.map(uair.mode.reads, & &1.value_row) == [0, 2]
-
     pointers = uair.mode.reads |> Enum.map(& &1.row) |> Enum.uniq()
-    assert length(pointers) == 1
+    assert length(pointers) == 2
 
     for pointer <- pointers do
       slack = Enum.map(Enum.at(uair.columns, pointer), &(&1 - 1))
 
-      assert Enum.any?(uair.word_lookups, fn {row, 32, 8} ->
+      assert Enum.any?(uair.limbs, fn {row, _limbs} ->
                Enum.at(uair.columns, row) == slack
              end)
 
@@ -181,32 +285,8 @@ defmodule Examples.EAl do
       assert weighted == Enum.map(Enum.at(uair.columns, pointer), &(len - &1))
     end
 
+    assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, name: :composed_hop)
     uair
-  end
-
-  @doc "The composed reads prove on zinc+'s pointer query, with no emulation in between."
-  @spec composed_hop_proves() :: Zkfol.Prover.Report.t()
-  example composed_hop_proves do
-    {:ok, report, _id} = Prover.prove_uair(composed_hop_emits(), name: :composed_hop)
-
-    assert %Zkfol.Prover.Report{} = report
-    report
-  end
-
-  @doc "I am the pointer forged past the trace: the Word table refuses it at the backend."
-  @spec pointer_off_the_trace_is_refused() :: Refusal.t()
-  example pointer_off_the_trace_is_refused do
-    uair = composed_hop_emits()
-    [%{row: pointer} | _] = uair.mode.reads
-    assert Enum.all?(Enum.at(uair.columns, pointer), &(&1 in 1..uair.len))
-
-    forged = List.update_at(uair.columns, pointer, &List.replace_at(&1, 0, 2 ** 32))
-
-    assert {:error, {:prover_failed, %{said: said}} = refused} =
-             Prover.prove_uair(%{uair | columns: forged}, name: :forged_pointer)
-
-    assert said =~ "Lookup"
-    refused
   end
 
   @doc "I am the pointer forged into the padding: only the region product refuses it."
@@ -236,52 +316,25 @@ defmodule Examples.EAl do
   @doc "A claimed row a read dereferences hands its claim to a bonded copy and stays private."
   @spec a_claimed_read_row_rides_a_copy() :: Prover.Report.t()
   example a_claimed_read_row_rides_a_copy do
-    statement = solved(hop_rel(), [5])
+    statement = solved(hopped_rel(), [5])
     witness = Statement.witness(statement)
-    {:ok, uair} = Uair.emit(Statement.pred(statement), witness, [{"out", 1, 2}])
+    {:ok, unclaimed} = Uair.emit(Statement.pred(statement), witness)
+    [%{value_row: read} | _rest] = unclaimed.mode.reads
+    row = Enum.at(unclaimed.rows, read)
+    {:ok, uair} = Uair.emit(Statement.pred(statement), witness, [{"out", row, 2}])
 
     assert uair.num_public == 1
     assert [copy | _rest] = uair.rows
     assert copy > Interpretation.arity(witness)
 
     assert Enum.at(uair.columns, 0) ==
-             Enum.at(uair.columns, Enum.find_index(uair.rows, &(&1 == 1)))
+             Enum.at(uair.columns, Enum.find_index(uair.rows, &(&1 == row)))
 
-    assert uair.claims == [{"out", Interpretation.at(witness, 1, 2)}]
+    assert Uair.claimed(uair) == {:ok, [{"out", Interpretation.at(witness, row, 2)}]}
     assert Enum.all?(uair.mode.reads, &(&1.value_row >= uair.num_public))
 
     {:ok, report, _id} = Prover.prove_uair(uair, name: :claimed_read)
     report
-  end
-
-  @doc "A guard is a bound the derivation must meet: past it nothing derives."
-  @spec a_guard_bounds_the_derivation() :: Interpretation.t()
-  example a_guard_bounds_the_derivation do
-    assert Enum.to_list(Zkfol.stream(capped(), [2, :_])) == [[2, 3]]
-    witness = Statement.witness(solved(capped(), [2]))
-
-    assert {:error, {:no_answer, _}} = Zkfol.eval(capped(), [5], [])
-    witness
-  end
-
-  @doc "Two clauses admit the same tuple; the journal names the one that fired."
-  @spec the_fired_clause_is_named_by_the_journal() :: Interpretation.t()
-  example the_fired_clause_is_named_by_the_journal do
-    statement = solved(forked(), [2, 10])
-    witness = Statement.witness(statement)
-
-    assert Interpretation.at(witness, 1, 2) == 10
-    assert Zkfol.Semantics.valid?(Statement.pred(statement), witness)
-    witness
-  end
-
-  @doc "I recur under a modulus; `mod` carries the quotient, so the head is three wide."
-  @spec a_mod_relation_reduces(pos_integer()) :: Interpretation.t()
-  example a_mod_relation_reduces(n \\ 25) do
-    witness = Statement.witness(solved(regsm(), [n]))
-
-    assert Interpretation.at(witness, 2, n) == rem(EUser.fib(n + 1), 7919)
-    witness
   end
 
   @doc "I take a modulus the clause does not know: m times the quotient is a product of rows."
@@ -314,20 +367,15 @@ defmodule Examples.EAl do
     witness
   end
 
-  @doc "Evaluation never lowers: only the prove road wants a fresh body name on a row."
-  @spec a_fresh_name_derives() :: Refusal.t()
+  @doc "A fresh body name takes a cell of its own, filled from the derivation."
+  @spec a_fresh_name_derives() :: Statement.t()
   example a_fresh_name_derives do
     assert Enum.to_list(Zkfol.stream(collatz_next(), [7, :_])) == [[7, 22]]
     assert Enum.to_list(Zkfol.stream(collatz_next(), [8, :_])) == [[8, 4]]
 
-    {:ok, derivation} = Al.derived(collatz_next(), [7], [])
-    {:error, reason} = Zkfol.Phi.relaid(Zkfol.Statement.of(collatz_next()), derivation)
-
-    assert {:unbound_variable, %{goals: [{:eq, {:var, :x}, {:add, {:mul, 2, {:var, :k}}, 1}}]}} =
-             reason
-
-    assert Refusal.message(reason) =~ "no clause binds"
-    reason
+    statement = solved(collatz_next(), [7, :_])
+    assert Zkfol.Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+    statement
   end
 
   @spec solved(Zkfol.Lang.Rel.t() | [Zkfol.Lang.Rel.t()], [Statement.datum() | :_]) ::

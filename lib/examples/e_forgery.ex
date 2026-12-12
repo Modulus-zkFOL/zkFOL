@@ -9,13 +9,17 @@ defmodule Examples.EForgery do
   import ExUnit.Assertions
 
   alias Examples.EAl
+  alias Examples.EArrays
+  alias Examples.EAst
   alias Examples.EDoubling
   alias Examples.EFacts
+  alias Examples.ENodes
+  alias Examples.EPassed
+  alias Examples.EPhi
   alias Examples.EUser
   alias Zkfol.Alloc
   alias Zkfol.Alloc.Slot
   alias Zkfol.Ast
-  alias Zkfol.Derivation
   alias Zkfol.Interpretation
   alias Zkfol.Lay
   alias Zkfol.Lang.Rel
@@ -26,8 +30,8 @@ defmodule Examples.EForgery do
   @typedoc "One cell moved: where it sits, what it held, and what it took."
   @type move :: {{pos_integer(), pos_integer()}, integer(), integer()}
 
-  @typedoc "One read of one cell: for the value standing there, or as the column a pointer aims."
-  @type deref :: {:value | :address, {pos_integer(), integer() | :error}}
+  @typedoc "One read of one cell: an equality value, a domain bound, or a pointer address."
+  @type deref :: {:value | :address | :bound, {pos_integer(), integer() | :error}}
 
   @typedoc "One reading: the column that made it, and the standing its conjunct speaks for."
   @type reader :: {pos_integer(), pos_integer() | nil}
@@ -41,19 +45,18 @@ defmodule Examples.EForgery do
       power: EUser.power(),
       paired: EUser.shared_index(),
       doubled: EUser.doubles(),
-      reshaped: EUser.reshaped(),
+      reshaped: emitted(EUser.both(), [[1, 2, 3], :_]),
       twice_read: emitted(EUser.twice_read(), [[1, 2, 3], :_]),
       chained: EUser.chained_walks(),
       handed: EUser.strided_handoff(),
       tacked: EUser.tacked_bank(),
       indexed: EUser.indexed_cell(),
-      mapped: EUser.mapped_bank(),
-      appended: EUser.appended(),
-      remainder: EUser.remainder(),
+      mapped: emitted(EUser.bumped(), [:_]),
+      appended: emitted(EUser.joined(), [[1, 2], [3, 4], :_]),
+      remainder: emitted(EUser.dropped(), [3, [1, 2, 3, 4], :_]),
       zero_based: EUser.zero_based(),
       row_sums: EUser.row_sums(),
       diagonal: emitted(EUser.diagonal(), [[[3, 4], [5, 6]], :_]),
-      checked: EUser.checked_rows(),
       kernel: EDoubling.rewritten_fibonacci(),
       doubled_fun: emitted(EUser.doubled_fun(), [[1, 2, 3], :_]),
       hop: emitted(EAl.hop_rel(), [5]),
@@ -63,7 +66,23 @@ defmodule Examples.EForgery do
       forked: emitted(EAl.forked(), [2, 10]),
       parities: emitted([EAl.odd(), EAl.even()], [5, :_]),
       aimed: emitted([EAl.summed(), EAl.both()], [1, :_]),
-      factorial: emitted(EFacts.factorial(), [5])
+      factorial: emitted(EFacts.factorial(), [5]),
+      local_factor: EPhi.factored(),
+      local_calls: EPhi.factored_pair(),
+      repeated_calls: EPhi.repeated_factors(),
+      wrapped: EPhi.wrapped(),
+      divided: EPhi.divided(),
+      aliased: EPhi.aliased(),
+      construction: EPhi.construction(),
+      alternative: EPhi.selected_alternative(),
+      first_row: EPassed.first_row(),
+      picked_row: EPassed.picked_row(),
+      strided_last: EPassed.strided_last(),
+      mutual_last: EPassed.mutual_last(),
+      loose_last: EPassed.loosely_stepped(),
+      last_at: EPassed.agreeing_bases(),
+      optional_tail: ENodes.scalar_tail(),
+      walked: EArrays.walks_reach_the_last_element()
     ]
   end
 
@@ -88,14 +107,20 @@ defmodule Examples.EForgery do
   @doc "I am the placing checked: every cell of every sequence read back where its reader looks."
   @spec placings() :: [{atom(), non_neg_integer()}]
   example placings do
-    for {name, statement} <- statements() do
-      read = placing(statement)
+    counts =
+      for {name, statement} <- statements() do
+        read = placing(statement)
 
-      assert Enum.all?(read, fn {cell, at} -> at == {:ok, cell} end),
-             "#{name} lays a sequence it does not hold: #{inspect(read)}"
+        assert Enum.all?(read, fn {cell, at} -> at == {:ok, cell} end),
+               "#{name} lays a sequence it does not hold: #{inspect(read)}"
 
-      {name, length(read)}
-    end
+        {name, length(read)}
+      end
+
+    assert Enum.any?(counts, fn {_name, count} -> count > 0 end),
+           "placement checks examined no bank cells"
+
+    counts
   end
 
   @doc "I am one witness swept: the moves the oracle believed, and the moves it should not have."
@@ -123,7 +148,7 @@ defmodule Examples.EForgery do
           from = Interpretation.at(witness, i, x),
           to <- moves(from, i in bits),
           move = {cell, from, to},
-          forged = moved(witness, cell, to) do
+          forged = EAst.tamper(witness, i, x, to) do
         # The predicate judges everywhere: the read index can miss a column a move breaks.
         believed = Semantics.valid?(pred, forged)
 
@@ -151,7 +176,8 @@ defmodule Examples.EForgery do
     for i <- Enum.uniq(standing(alloc)),
         x <- 1..Interpretation.len(witness),
         Interpretation.at(witness, i, x) == 1,
-        Enum.all?(Map.get(read, {:value, {i, x}}, []), &(&1 == {x, i})),
+        readers = Map.get(read, {:value, {i, x}}, []) ++ Map.get(read, {:bound, {i, x}}, []),
+        Enum.all?(readers, &(&1 == {x, i})),
         do: {{i, x}, 1, 0}
   end
 
@@ -184,12 +210,11 @@ defmodule Examples.EForgery do
 
     for stand <- lay.stands,
         {_relation, tuple} = stand.fact,
-        {value, slot = %Slot{allocation: {:bank, bank, {:at, :x, mul, _add}}}} <-
+        {value, slot = %Slot{allocation: {:bank, bank, extent}}} <-
           Enum.zip(tuple, Alloc.member(alloc, stand.member).slots),
-        mul > 0,
         is_list(value),
         {cell, p} <- Enum.with_index(value),
-        column = Ast.column(Lay.at(slot, p), stand.column),
+        column = extent + 1 - p,
         {held, ref} <- Enum.zip(List.flatten([cell]), Alloc.slot_rows(alloc, slot)),
         do: {held, bank, Alloc.row(alloc, ref), column}
   end
@@ -199,7 +224,7 @@ defmodule Examples.EForgery do
   defp freed(statement = %Statement{args: args}) do
     [root | _rest] = Statement.alloc(statement).members
 
-    for {:_, %Slot{allocation: {:bank, owner, _at}}} <-
+    for {:_, %Slot{allocation: {:bank, owner, _extent}}} <-
           Enum.zip(args, root.slots),
         do: owner
   end
@@ -207,46 +232,18 @@ defmodule Examples.EForgery do
   # A value the act handed but did not open is a private witness: free, never a forgery.
   @spec private(Statement.t()) :: MapSet.t()
   defp private(statement = %Statement{args: args}) do
-    alloc = Statement.alloc(statement)
-    [root | _rest] = alloc.members
     lay = Statement.lay(statement)
-    opened = MapSet.new(claimed(statement), fn {cell, _from, _to} -> cell end)
+    arguments = for {arg, k} <- Enum.with_index(args, 1), arg != :_, do: k
+    {:ok, claims} = Lay.claims(lay, arguments)
+    standing = presence(statement)
 
-    scalars =
-      for {arg, %Slot{allocation: {:cell, ref}}} <-
-            Enum.zip(args, root.slots),
-          arg != :_,
-          into: MapSet.new(),
-          do: Alloc.row(alloc, ref)
-
-    banks =
-      for {arg, %Slot{allocation: {:bank, owner, _at}}} <-
-            Enum.zip(args, root.slots),
-          is_list(arg),
-          into: MapSet.new(),
-          do: owner
-
-    query = Derivation.root(lay.derivation, root.relation)
-
-    scalar_cells =
-      for fact <- List.wrap(query),
-          stand <- lay.stands,
-          stand.member == root.name,
-          stand.fact == fact,
-          row <- scalars,
-          into: MapSet.new(),
-          do: {row, stand.column}
-
-    bank_cells =
-      for {_held, seq, i, x} <- data(statement), seq in banks, into: MapSet.new(), do: {i, x}
-
-    MapSet.difference(MapSet.union(scalar_cells, bank_cells), opened)
+    MapSet.new(for {_name, i, x} <- claims, i not in standing, do: {i, x})
   end
 
   @spec read(Ast.pred(), Interpretation.t()) :: %{deref() => [reader()]}
   defp read(pred, witness) do
     for conjunct <- Ast.conjuncts(pred),
-        owner = owner(conjunct),
+        owner <- [owner(conjunct)],
         x <- 1..Interpretation.len(witness),
         {_kind, cell} = deref <- reads(conjunct, witness, x),
         inside?(witness, cell),
@@ -257,7 +254,13 @@ defmodule Examples.EForgery do
 
   # A member says where it stands before it says anything else.
   @spec owner(Ast.pred()) :: pos_integer() | nil
-  defp owner({:disj, [{:eq, {:cell, i}, 0} | _rest]}), do: i
+  defp owner({:disj, [absent | _rest]}) do
+    case Ast.conjuncts(absent) do
+      [{:eq, {:cell, i}, 0}] -> i
+      _conditional -> nil
+    end
+  end
+
   defp owner(_conjunct), do: nil
 
   @spec reads(Ast.pred() | Ast.term_t(), Interpretation.t(), pos_integer()) :: MapSet.t(deref())
@@ -283,7 +286,14 @@ defmodule Examples.EForgery do
     ])
   end
 
-  defp reads({:natural, t}, witness, x), do: reads(t, witness, x)
+  # A domain check reads a value without fixing it: moving within the domain is allowed.
+  defp reads({:natural, t}, witness, x) do
+    MapSet.new(reads(t, witness, x), fn
+      {:value, cell} -> {:bound, cell}
+      address -> address
+    end)
+  end
+
   defp reads(leaf, witness, x), do: MapSet.new(derefs(leaf, witness, x))
 
   @spec derefs(Ast.pred() | Ast.term_t(), Interpretation.t(), pos_integer()) :: [deref()]
@@ -308,7 +318,7 @@ defmodule Examples.EForgery do
     root = Alloc.root(alloc)
 
     banks =
-      for %Slot{allocation: {:bank, owner, _at}} <- root.slots,
+      for %Slot{allocation: {:bank, owner, _extent}} <- root.slots,
           do: owner
 
     for name <- [root.name | banks], do: Alloc.presence(alloc, name)
@@ -345,14 +355,6 @@ defmodule Examples.EForgery do
     for i <- 1..Interpretation.arity(witness), x <- 1..Interpretation.len(witness), do: {i, x}
   end
 
-  @spec moved(Interpretation.t(), {pos_integer(), pos_integer()}, integer()) :: Interpretation.t()
-  defp moved(witness, {i, x}, value) do
-    witness
-    |> Interpretation.rows()
-    |> List.update_at(i - 1, &List.replace_at(&1, x - 1, value))
-    |> Interpretation.new()
-  end
-
   @spec inside?(Interpretation.t(), {pos_integer(), integer() | :error}) :: boolean()
   defp inside?(witness, {i, x}) do
     is_integer(x) and x in 1..Interpretation.len(witness)//1 and
@@ -364,5 +366,5 @@ defmodule Examples.EForgery do
   defp union(sets), do: Enum.reduce(sets, &MapSet.union/2)
 
   @spec emitted(Rel.t() | [Rel.t()], [Statement.datum() | :_]) :: Statement.t()
-  defp emitted(rels, args), do: Log.Ran.final_stage(Zkfol.emit(rels, args: args))
+  defp emitted(rels, args), do: Log.Run.final_stage(Zkfol.emit(rels, args: args))
 end

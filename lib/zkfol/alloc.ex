@@ -22,25 +22,48 @@ defmodule Zkfol.Alloc do
   Where a parameter stands relative to its member's column.
 
       {:cell, ref}            a scalar on my member’s column
-      {:bank, name, address}   a sequence in the named bank, its head at the address
-      {:column, origin}        the column itself, X + origin; no row
+      {:bank, name, extent}    a fixed sequence ending at column one in the named bank
       {:node, ref}             a term identity on a row at my member’s column
-      :none                    no row of the trace: a relation, or a value standing elsewhere
+      :none                    no row of the trace: a value standing elsewhere
   """
   @type allocation ::
           {:cell, Ast.row_ref()}
-          | {:bank, atom(), Ast.address()}
-          | {:column, integer()}
+          | {:bank, atom(), non_neg_integer()}
           | {:node, Ast.row_ref()}
           | :none
 
+  @typedoc """
+  What a source reads off a fact: an argument, a fixed argument of the relation passed as
+  an argument, or a variable of the clause that established it.
+  """
+  @type binding ::
+          {:argument, non_neg_integer()}
+          | {:fixed, non_neg_integer(), non_neg_integer()}
+          | {:variable, atom()}
+
+  defmodule Source do
+    @moduledoc """
+    I locate a witness value independently of its storage. `calls` follows source calls
+    from the member's fact; `binding` selects what is read there. A local belongs to one
+    member clause; `nil` reads an argument in every clause.
+    """
+    use TypedStruct
+
+    typedstruct do
+      field(:calls, [{atom(), non_neg_integer()}], default: [])
+      field(:binding, Zkfol.Alloc.binding(), enforce: true)
+      field(:clause, non_neg_integer() | nil)
+    end
+  end
+
   defmodule Slot do
-    @moduledoc "I am a parameter's allocation: my name, and where I stand."
+    @moduledoc "I pair a value's source with its storage; address slots are filled by calls."
     use TypedStruct
 
     typedstruct enforce: true do
       field(:name, atom())
       field(:allocation, Zkfol.Alloc.allocation())
+      field(:source, Zkfol.Alloc.Source.t() | nil, default: nil)
     end
   end
 
@@ -68,8 +91,8 @@ defmodule Zkfol.Alloc do
 
   defmodule Site do
     @moduledoc """
-    I am a source call and where its callee stands. `occurrence` counts preceding
-    calls to the same relation in the source clause, including inlined calls.
+    I am a source call and where its callee stands. `source` follows the calls through
+    inlined clauses: each relation and its occurrence among calls to that relation.
     The address is affine in the caller's column or reads a pointer cell.
     """
     use TypedStruct
@@ -77,7 +100,7 @@ defmodule Zkfol.Alloc do
     typedstruct enforce: true do
       field(:callee, atom())
       field(:address, Zkfol.Ast.address())
-      field(:occurrence, non_neg_integer())
+      field(:source, [{atom(), non_neg_integer()}])
     end
   end
 
@@ -112,7 +135,7 @@ defmodule Zkfol.Alloc do
 
   @doc "I am the symbolic rows a slot uses; a bank owns its dimensions."
   @spec slot_rows(t(), Slot.t()) :: [Ast.row_ref()]
-  def slot_rows(alloc, %Slot{allocation: {:bank, name, _address}}) do
+  def slot_rows(alloc, %Slot{allocation: {:bank, name, _extent}}) do
     %Bank{depth: depth} = member(alloc, name)
     Bank.rows(name, depth)
   end

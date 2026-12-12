@@ -4,6 +4,7 @@ Class {
 	#instVars : [
 		'labels',
 		'evals',
+		'holds',
 		'terms',
 		'trees',
 		'sources',
@@ -26,8 +27,48 @@ ZkfolJudgement class >> onFeed: aDictionary [
 			trees: (aDictionary at: #trees ifAbsent: [ nil ])
 			sources: (aDictionary at: #sources ifAbsent: [ nil ])
 			rows: (aDictionary at: #rows ifAbsent: [ nil ])
-			witness: (aDictionary at: #witness ifAbsent: [ nil ]);
+			witness: (aDictionary at: #witness ifAbsent: [ nil ])
+			holds: (aDictionary at: #holds);
 		yourself
+]
+
+{ #category : 'elements' }
+ZkfolJudgement >> asElement [
+	"Branches down, trace columns across, one verdict per column, in
+	 the one grid vocabulary the Lay beneath me speaks. The heatmap
+	 alone: the laid witness is the Lay's to show, beside me.
+	 The oracle supplies the whole-predicate verdict. Green answers, white declines beside an answer, red only where nobody
+	 answers. A branch label carries its formula as a tooltip; a cell
+	 unfolds its equations; a header or verdict judges its column."
+	| numCols rows header footer |
+	numCols := evals first size.
+	header := ZkfolElements gridRow.
+	header addChild: (BlElement new size: (self labelWidth + 2) @ 16; yourself).
+	1 to: numCols do: [ :x |
+		header addChild: (ZkfolElements
+			make: (ZkfolElements headerBox: x)
+			spawn: [ ZkfolJudgementColumn new setJudgement: self column: x; yourself ]) ].
+	rows := ZkfolElements gridContainer: #zkfolJudgement.
+	rows addChild: header.
+	labels doWithIndex: [ :aLabel :b |
+		| line labelCell |
+		labelCell := self labelCellOn: aLabel.
+		(terms notNil and: [ (terms at: b) notEmpty ]) ifTrue: [
+			labelCell aptitude: (BrWithExplicitTooltipAptitude
+				text: (' and ' join: (terms at: b))) ].
+		line := ZkfolElements gridRow.
+		line addChild: labelCell.
+		(evals at: b) doWithIndex: [ :aValue :x |
+			line addChild: (self cellFor: aValue satisfied: (holds at: x) branch: b column: x) ].
+		rows addChild: line ].
+	footer := ZkfolElements gridRow.
+	footer addChild: (self labelCellOn: 'column holds').
+	holds doWithIndex: [ :columnHolds :x |
+		footer addChild: (ZkfolElements
+			make: (self verdictCellOn: columnHolds)
+			spawn: [ ZkfolJudgementColumn new setJudgement: self column: x; yourself ]) ].
+	rows addChild: footer.
+	^ rows
 ]
 
 { #category : 'elements' }
@@ -91,8 +132,7 @@ ZkfolJudgement >> evals [
 { #category : 'views' }
 ZkfolJudgement >> gtEquationsFor: aView [
 	"Each branch as the paper writes it: the formula whose squared sum
-	 the grid scores. A column holds when some branch's sum reaches
-	 zero there."
+	 the grid scores. The oracle judges the whole predicate at each column."
 	<gtView>
 	terms ifNil: [ ^ aView empty ].
 	^ aView columnedList
@@ -111,48 +151,6 @@ ZkfolJudgement >> gtHeatmapFor: aView [
 	<gtView>
 	evals ifNil: [ ^ aView empty ].
 	^ ZkfolElements canvasOn: aView title: 'Judgement' priority: 1 node: self
-]
-
-{ #category : 'elements' }
-ZkfolJudgement >> asElement [
-	"Branches down, trace columns across, one verdict per column, in
-	 the one grid vocabulary the Lay beneath me speaks. The heatmap
-	 alone: the laid witness is the Lay's to show, beside me. Disjunction is
-	 a product: a column holds when some branch zeroes it. Green
-	 answers, white declines beside an answer, red only where nobody
-	 answers. A branch label carries its formula as a tooltip; a cell
-	 unfolds its equations; a header or verdict judges its column."
-	| numCols holds rows header footer |
-	numCols := evals first size.
-	holds := (1 to: numCols) collect: [ :x |
-		evals anySatisfy: [ :branchEvals | (branchEvals at: x) = 0 ] ].
-	header := ZkfolElements gridRow.
-	header addChild: (BlElement new size: (self labelWidth + 2) @ 16; yourself).
-	1 to: numCols do: [ :x |
-		header addChild: (ZkfolElements
-			make: (ZkfolElements headerBox: x)
-			spawn: [ ZkfolJudgementColumn new setJudgement: self column: x; yourself ]) ].
-	rows := ZkfolElements gridContainer: #zkfolJudgement.
-	rows addChild: header.
-	labels doWithIndex: [ :aLabel :b |
-		| line labelCell |
-		labelCell := self labelCellOn: aLabel.
-		(terms notNil and: [ (terms at: b) notEmpty ]) ifTrue: [
-			labelCell aptitude: (BrWithExplicitTooltipAptitude
-				text: (' and ' join: (terms at: b))) ].
-		line := ZkfolElements gridRow.
-		line addChild: labelCell.
-		(evals at: b) doWithIndex: [ :aValue :x |
-			line addChild: (self cellFor: aValue satisfied: (holds at: x) branch: b column: x) ].
-		rows addChild: line ].
-	footer := ZkfolElements gridRow.
-	footer addChild: (self labelCellOn: 'column holds').
-	holds doWithIndex: [ :columnHolds :x |
-		footer addChild: (ZkfolElements
-			make: (self verdictCellOn: columnHolds)
-			spawn: [ ZkfolJudgementColumn new setJudgement: self column: x; yourself ]) ].
-	rows addChild: footer.
-	^ rows
 ]
 
 { #category : 'elements' }
@@ -184,14 +182,15 @@ ZkfolJudgement >> rowLabels [
 ]
 
 { #category : 'accessing' }
-ZkfolJudgement >> setLabels: someLabels evals: aMatrix terms: someTerms trees: aTreeMatrix sources: someSources rows: someRowLabels witness: witnessColumns [
+ZkfolJudgement >> setLabels: someLabels evals: aMatrix terms: someTerms trees: aTreeMatrix sources: someSources rows: someRowLabels witness: witnessColumns holds: verdicts [
 	labels := someLabels.
 	evals := aMatrix.
 	terms := someTerms.
 	trees := aTreeMatrix.
 	sources := someSources.
 	rowLabels := someRowLabels.
-	witness := witnessColumns
+	witness := witnessColumns.
+	holds := verdicts
 ]
 
 { #category : 'accessing' }

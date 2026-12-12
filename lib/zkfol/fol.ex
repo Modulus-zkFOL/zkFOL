@@ -1,13 +1,12 @@
 defmodule Zkfol.FOL do
   @moduledoc """
-  I am the standard relations: the helpers every program leans on,
-  resolved by name wherever `use Zkfol.Lang` writes a clause, after the
-  program's own and before the prims.
+  I represent the standard library for FOL.
 
   ### Public API
 
-  - `each/0`: `each(r, xs)`, `r` holding of every cell.
-  - `map/0`: `map(r, xs, ys)`, `ys` the image of `xs` under `r`.
+  - `array/0`: `array(dimensions, value)`, a rectangular array of scalar cells.
+  - `each/0`: `each(xs, r)`, `r` holding of every cell.
+  - `map/0`: `map(xs, r, ys)`, `ys` the image of `xs` under `r`.
   - `length/0`: `length(xs, n)`.
   - `between/0`: `between(lo, hi, x)`.
   - `append/0`: `append(xs, ys, zs)`.
@@ -20,27 +19,43 @@ defmodule Zkfol.FOL do
 
   use Zkfol.Lang
 
-  defrel each(_r, [])
-
-  defrel each(r, [h | t]) do
-    r(h)
-    each(r, t)
+  @phi {Zkfol.Array, :array}
+  defrel array(dimensions, x) do
+    each(dimensions, Zkfol.Prims.natural())
+    array_cells(dimensions, x)
   end
 
-  defrel map(_r, [], [])
+  defrel array_cells([], x) do
+    x = x + 0
+  end
 
-  defrel map(r, [h | t], [g | s]) do
-    r(h, g)
-    map(r, t, s)
+  defrel array_cells([n | dimensions], xs) do
+    length(xs, n)
+    each(xs, array_cells(dimensions))
+  end
+
+  defrel each([], _r)
+
+  defrel each([x | xs], r) do
+    r(x)
+    each(xs, r)
+  end
+
+  defrel map([], _r, [])
+
+  defrel map([x | xs], r, [y | ys]) do
+    r(x, y)
+    map(xs, r, ys)
   end
 
   defrel length([], 0)
 
-  defrel length([_ | t], n) do
-    length(t, m)
+  defrel length([_ | xs], n) do
+    length(xs, m)
     n = m + 1
   end
 
+  @al {:definition, ">= X Lo, <= X Hi"}
   defrel between(lo, hi, x) do
     x >= lo
     x <= hi
@@ -61,15 +76,17 @@ defmodule Zkfol.FOL do
 
   defrel chunk(_n, [], [])
 
-  defrel chunk(n, xs, [c | cs]) do
-    split(n, xs, c, rest)
+  defrel chunk(n, [h | t], [c | cs]) do
+    split(n, [h | t], c, rest)
     chunk(n, rest, cs)
   end
 
   defrel split(0, xs, [], xs)
 
   defrel split(n, [h | t], [h | p], rest) do
-    split(n - 1, t, p, rest)
+    n > 0
+    n1 = n - 1
+    split(n1, t, p, rest)
   end
 
   defrel heads([], [], [])
@@ -80,8 +97,8 @@ defmodule Zkfol.FOL do
 
   defrel column([[] | _], [])
 
-  defrel column(rows, [c | cs]) do
-    heads(rows, c, rest)
+  defrel column([[h | t] | rows], [c | cs]) do
+    heads([[h | t] | rows], c, rest)
     column(rest, cs)
   end
 end

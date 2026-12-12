@@ -198,6 +198,51 @@ defmodule Examples.EContract do
   end
 
   @doc """
+  I am a signature a rule asks about and does not always need.
+
+  The box moves whole when its key signs, and once output 0 is dated at height 100 it
+  moves whoever sends it. The second clause does not read `s`, and the node writes it
+  all the same: 0 for a spend nobody signed, and that is the statement the proof is
+  made at. So whether a key signed is part of what was proved, wanted or not, and a
+  proof made for the unsigned spend is not one for the same spend signed.
+  """
+  @spec a_signature_asked_about_is_not_always_needed() :: [Contract.t()]
+  example a_signature_asked_about_is_not_always_needed do
+    late =
+      rel :late do
+        late(v, av, s, h) do
+          av = v
+          s = 1
+        end
+
+        late(v, av, s, h) do
+          av = v
+          h >= 100
+        end
+      end
+
+    assert {:error, Zkfol.Witness, {:no_answer, %{relation: :late}}, _trace} =
+             solve(late, [@held, @held, 0, 99])
+
+    spends =
+      for context <- [[@held, @held, 1, 99], [@held, @held, 0, 100]] do
+        {:ok, contract} =
+          Contract.build(solved(late, context),
+            v: {:value, :self},
+            av: {:value, {:output, 0}},
+            s: {:signed, @signer},
+            h: {:creation, {:output, 0}}
+          )
+
+        assert Keyword.values(contract.facts) == [1 | context]
+        contract
+      end
+
+    assert [_one] = Enum.uniq_by(spends, &{&1.commitment, &1.rule, &1.descriptor})
+    spends
+  end
+
+  @doc """
   I am a contract spend, checked the way a node will check one.
 
   The node holds the rule, the descriptor and a transaction. It hashes the first two
@@ -422,18 +467,15 @@ defmodule Examples.EContract do
   #                   Private Implementation                 #
   ############################################################
 
-  @spec solve([non_neg_integer()]) ::
+  # A rule at a context: the vesting rule unless another is handed over.
+  @spec solve(Rel.t(), [non_neg_integer()]) ::
           {:ok, Statement.t(), list()} | {:error, module(), Refusal.t(), list()}
-  defp solve(context) do
-    Pipeline.run(Pipeline.default(), %Statement{
-      rels: [vesting(@cap, @floor, @period, @payee)],
-      args: context
-    })
-  end
+  defp solve(rule \\ vesting(@cap, @floor, @period, @payee), context),
+    do: Pipeline.run(Pipeline.default(), %Statement{rels: [rule], args: context})
 
-  @spec solved([non_neg_integer()]) :: Statement.t()
-  defp solved(context) do
-    {:ok, statement, _trace} = solve(context)
+  @spec solved(Rel.t(), [non_neg_integer()]) :: Statement.t()
+  defp solved(rule \\ vesting(@cap, @floor, @period, @payee), context) do
+    {:ok, statement, _trace} = solve(rule, context)
     statement
   end
 

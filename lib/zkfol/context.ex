@@ -37,10 +37,23 @@ defmodule Zkfol.Context do
       0x17  {:tokens, box}
       0x18  {:token_id, box, slot, word}          slot u8
       0x19  {:token_amount, box, slot}
+      0x20  {:signed, key}                        key 32 bytes
+      0x21  {:signed_by, box, register}
 
   The node's `ContextDescriptor` reads exactly these bytes and refuses every other
   spelling, and its `ContextFacts` is what each fact evaluates to. Nothing here
   evaluates one: I am the vocabulary, and the node is the meaning.
+
+  ### Who signed
+
+  The last two are 1 if a key signed the spending transaction and 0 if not. They are
+  the only facts a transaction's boxes do not hold: the signature travels with the
+  proof, in a slot per such fact, in descriptor order.
+
+  A key is known by 32 bytes, the Blake2b256 of its pay-to-public-key script, which is
+  what `:script` yields word by word for a box that key owns. So a rule that pays a key
+  and a rule that wants its signature name it the same way. `:signed` carries those
+  bytes; `:signed_by` reads them from a register, where `:reg_word` reads them too.
   """
 
   alias Zkfol.Refusal
@@ -58,6 +71,9 @@ defmodule Zkfol.Context do
   @typedoc "A register a box's creator fills: R4 to R9."
   @type register :: 4..9
 
+  @typedoc "What a key is known by: the Blake2b256 of its pay-to-public-key script."
+  @type key :: <<_::256>>
+
   @typedoc "One number a node derives from the spending transaction."
   @type fact ::
           :one
@@ -74,6 +90,8 @@ defmodule Zkfol.Context do
           | {:tokens, box()}
           | {:token_id, box(), 0..0xFF, word()}
           | {:token_amount, box(), 0..0xFF}
+          | {:signed, key()}
+          | {:signed_by, box(), register()}
 
   defguardp is_box(box)
             when box == :self or
@@ -133,6 +151,11 @@ defmodule Zkfol.Context do
 
   defp entry({:token_amount, box, slot}) when is_box(box) and slot in 0..0xFF,
     do: <<0x19>> <> box(box) <> <<slot>>
+
+  defp entry({:signed, key = <<_::256>>}), do: <<0x20>> <> key
+
+  defp entry({:signed_by, box, register}) when is_box(box) and register in 4..9,
+    do: <<0x21>> <> box(box) <> <<register>>
 
   defp entry(_other), do: nil
 

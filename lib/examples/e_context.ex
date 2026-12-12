@@ -21,6 +21,8 @@ defmodule Examples.EContext do
   """
   @spec a_descriptor_is_the_nodes_bytes() :: binary()
   example a_descriptor_is_the_nodes_bytes do
+    counting = :binary.list_to_bin(Enum.to_list(0..31))
+
     kinds = [
       {:one, "00"},
       {{:const, 1_000_000_000_000}, "01000000e8d4a51000"},
@@ -35,7 +37,9 @@ defmodule Examples.EContext do
       {{:reg_word, {:output, 1}, 5, 3}, "160200010503"},
       {{:tokens, {:data_input, 0}}, "17030000"},
       {{:token_id, :self, 0, 0}, "180000000000"},
-      {{:token_amount, {:output, 300}, 254}, "1902012cfe"}
+      {{:token_amount, {:output, 300}, 254}, "1902012cfe"},
+      {{:signed, counting}, "20" <> Base.encode16(counting, case: :lower)},
+      {{:signed_by, :self, 5}, "2100000005"}
     ]
 
     widest = [
@@ -59,7 +63,7 @@ defmodule Examples.EContext do
     {:ok, descriptor} = Context.descriptor(Enum.map(kinds, &elem(&1, 0)))
 
     assert Base.encode16(descriptor, case: :lower) ==
-             "5a4b4643010e" <> Enum.map_join(kinds, &elem(&1, 1))
+             "5a4b46430110" <> Enum.map_join(kinds, &elem(&1, 1))
 
     descriptor
   end
@@ -70,7 +74,8 @@ defmodule Examples.EContext do
   The node refuses each of these as it parses, so a descriptor holding one would lock
   a box nothing opens: a ninth word, a register a box's creator does not choose, the id
   of an output that has none until its transaction is made, a field past its width, a
-  signature fact the format only reserves. Past 255 facts there is no count to write.
+  signature by a key of any length but 32 bytes. Past 255 facts there is no count to
+  write.
   """
   @spec what_the_node_refuses_is_not_written() :: [Refusal.t()]
   example what_the_node_refuses_is_not_written do
@@ -85,7 +90,10 @@ defmodule Examples.EContext do
             {:const, -1},
             {:count, :boxes},
             {:value, :other},
-            :signed
+            :signed,
+            {:signed, <<0::248>>},
+            {:signed, <<0::264>>},
+            {:signed_by, :self, 3}
           ] do
         assert {:error, refusal = {:not_a_fact, %{fact: ^fact}}} =
                  Context.descriptor([:one, fact])

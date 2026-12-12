@@ -6,6 +6,7 @@ defmodule Examples.EUair do
 
   import ExUnit.Assertions
 
+  alias Examples.EAl
   alias Examples.EAst
   alias Examples.EFacts
   alias Examples.EForgery
@@ -444,7 +445,8 @@ defmodule Examples.EUair do
 
     assert spec(claimed_five) == spec(claimed_sixteen)
     assert claimed_five.num_public == 1
-    assert claimed_five.claims == [{"n", 5}] and claimed_sixteen.claims == [{"n", 16}]
+    assert Uair.claimed(claimed_five) == {:ok, [{"n", 5}]}
+    assert Uair.claimed(claimed_sixteen) == {:ok, [{"n", 16}]}
     assert hd(claimed_five.columns) == [5 | List.duplicate(1, 7)]
     assert hd(claimed_sixteen.columns) == [16 | List.duplicate(1, 7)]
 
@@ -485,7 +487,7 @@ defmodule Examples.EUair do
     claimed_five = written.(five, [{"n", 1, 2}])
     claimed_sixteen = written.(sixteen, [{"n", 1, 2}])
 
-    assert <<"ZKFS", 1, _rest::binary>> = bare_five
+    assert <<"ZKFS", 2, _rest::binary>> = bare_five
     assert written.(five, []) == bare_five
 
     # Unclaimed the two statements are one statement, which is the thing to see.
@@ -496,10 +498,10 @@ defmodule Examples.EUair do
     assert claimed_five != claimed_sixteen
     assert Wire.digest(claimed_five) != Wire.digest(claimed_sixteen)
 
-    # A claim costs more than the column it publishes: the row it names is touched by
-    # the pointer query, so `twinned/4` hands the claim to a twin and the predicate
-    # gains the bonds tying them, which the program then carries.
-    assert byte_size(claimed_five) - byte_size(bare_five) > 8 * 2 ** 3
+    # A claim costs the column it publishes and nothing more: eight cells of eight
+    # bytes. On zkFOL 0.5.0 it cost more, because the row it named was handed to a
+    # twin with bonds tying the two. The column count is now the same claimed or not.
+    assert byte_size(claimed_five) - byte_size(bare_five) == 8 * 2 ** 3
 
     Map.new([bare_five, claimed_five, claimed_sixteen], &{Wire.digest(&1), &1})
   end
@@ -542,8 +544,9 @@ defmodule Examples.EUair do
   the side that made it.
 
   The commitment is the SHA-256 of the statement, so it is the same 32 bytes the
-  node recomputes and compares. Raw, the proof is far past the 65535 byte spending
-  proof field, which is why the proposition has a deflated form.
+  node recomputes and compares. Raw, this proof is under the 65535 bytes a spending
+  proof field holds, where on zkFOL 0.5.0 it was past them. A vesting proof still is,
+  which is why the proposition has a deflated form.
   """
   @spec a_spend_is_three_things() :: Zkfol.Spend.t()
   example a_spend_is_three_things do
@@ -558,11 +561,11 @@ defmodule Examples.EUair do
 
     assert byte_size(spend.commitment) == 32
     assert spend.commitment == Wire.digest(spend.statement)
-    assert <<"ZKFS", 1, _rest::binary>> = spend.statement
+    assert <<"ZKFS", 2, _rest::binary>> = spend.statement
     assert spend.claims == [{"n", 16}]
 
-    # The proof is the prover's own bytes, and raw it needs the deflated proposition.
-    assert byte_size(spend.proof) > 65535
+    # The proof is the prover's own bytes, and raw it fits the field.
+    assert byte_size(spend.proof) in 1..65535
 
     hex = Zkfol.Spend.hex(spend)
     assert String.length(hex.commitment) == 64

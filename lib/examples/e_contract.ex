@@ -9,6 +9,7 @@ defmodule Examples.EContract do
 
   import Bitwise
   import ExUnit.Assertions
+  import Zkfol.Prims, only: [mod: 0]
 
   alias Zkfol.Context
   alias Zkfol.Contract
@@ -70,18 +71,18 @@ defmodule Examples.EContract do
   @spec vesting(pos_integer(), pos_integer(), pos_integer(), [non_neg_integer()]) :: Rel.t()
   def vesting(cap, floor, period, payee) do
     scalars =
-      rel :vest do
+      rel do
         vest(h, v, nx, av, anx, bv) do
           h >= nx
           bv = ^cap
           v = av + bv
-          _ = mod(av - ^floor, 4_294_967_296)
+          mod(av - ^floor, 4_294_967_296, _)
           anx = nx + ^period
         end
 
         vest(h, v, nx, av, anx, bv) do
           h >= nx
-          _ = mod(^(cap + floor - 1) - v, 4_294_967_296)
+          mod(^(cap + floor - 1) - v, 4_294_967_296, _)
           av = v
         end
       end
@@ -154,7 +155,7 @@ defmodule Examples.EContract do
   @spec escrow() :: Rel.t()
   def escrow do
     scalars =
-      rel :escrow do
+      rel do
         escrow(sb, ss, sa, h, tm, v, av) do
           av = v
           sb + sa > 0
@@ -240,7 +241,7 @@ defmodule Examples.EContract do
   @spec a_box_that_moves_whole() :: Contract.t()
   example a_box_that_moves_whole do
     whole =
-      rel :whole do
+      rel do
         whole(v, av) do
           av = v
         end
@@ -276,7 +277,7 @@ defmodule Examples.EContract do
   @spec a_box_only_its_key_moves() :: [Contract.t()]
   example a_box_only_its_key_moves do
     owned =
-      rel :owned do
+      rel do
         owned(v, av, s) do
           av = v
           s = 1
@@ -313,7 +314,7 @@ defmodule Examples.EContract do
   @spec a_signature_asked_about_is_not_always_needed() :: [Contract.t()]
   example a_signature_asked_about_is_not_always_needed do
     late =
-      rel :late do
+      rel do
         late(v, av, s, h) do
           av = v
           s = 1
@@ -486,7 +487,7 @@ defmodule Examples.EContract do
     assert {:ok, contract.descriptor} == Context.descriptor(facts)
     assert byte_size(contract.descriptor) == 293
 
-    <<"ZKFS", 1, num_vars::32, _num_cols::32, num_public::32, _spec::binary>> = contract.rule
+    <<"ZKFS", 2, num_vars::32, _num_cols::32, num_public::32, _spec::binary>> = contract.rule
     assert num_public == length(values)
 
     assert contract.statement ==
@@ -624,7 +625,7 @@ defmodule Examples.EContract do
     {:ok, loose, _trace} =
       Pipeline.run(Pipeline.default(), %Statement{
         rels: [
-          rel :loose do
+          rel do
             loose(v, w) do
               v > 0
             end
@@ -659,12 +660,13 @@ defmodule Examples.EContract do
   @spec a_rule_that_walks_is_refused() :: Refusal.t()
   example a_rule_that_walks_is_refused do
     sum =
-      rel :sum do
+      rel do
         sum(0, 0)
 
         sum(n, s) do
           n > 0
-          sum(n - 1, t)
+          n1 = n - 1
+          sum(n1, t)
           s = t + n
         end
       end

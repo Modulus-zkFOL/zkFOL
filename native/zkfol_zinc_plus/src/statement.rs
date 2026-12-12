@@ -1,15 +1,14 @@
 //! Verifying a statement without proving it, and the wire form that carries one.
 //!
-//! Proving and verifying arrive together in `lib.rs` because the prover has the
-//! trace in hand. A node has neither the trace nor the witness: it has the bytes
-//! a spend carried and the box those bytes must answer to. So this reads a
-//! statement written by `Zkfol.Uair.Wire`, rebuilds the public trace and the
-//! protocol parameters from it, and asks the verifier alone.
+//! A node has neither the trace nor the witness: it has the bytes a spend carried
+//! and the box those bytes must answer to. So this reads a statement written by
+//! `Zkfol.Uair.Wire` into the [`Statement`] `lib.rs` verifies, the same one its
+//! command-line checker reads from JSON, and asks that to verify itself.
 //!
-//! Rebuilding the parameters is what makes that possible. `setup_pp` derives the
-//! code and the commitment shape from `num_vars`, the column count and the row
-//! length, with no randomness anywhere, so a verifier holding the statement holds
-//! everything the prover set up from. Nothing about the parameters travels.
+//! What makes that possible is that nothing about the parameters travels.
+//! `setup_pp` derives the code and the commitment shape from `num_vars` and the
+//! column count, with no randomness anywhere, so a verifier holding the statement
+//! holds everything the prover set up from.
 //!
 //! Every entry point here is total. A statement that does not parse, a proof that
 //! does not read back, and a panic anywhere inside the backend all come out as
@@ -20,30 +19,21 @@ use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Once;
 
-use crypto_primitives::PrimeField;
-use zinc_protocol::ZincPlusPiop;
 use zinc_transcript::traits::GenTranscribable;
-use zinc_uair::{ideal::DegreeOneIdeal, ideal_collector::IdealOrZero, Uair};
 
-use crate::config::{setup_pp, Cfg, D, F, PERFORM_CHECKS};
-use crate::runtime::{self, Op, RuntimeUair, Selected, Spec, Tie, TieTarget, SPEC};
+use crate::config::F;
+use crate::runtime::{self, Op, Permuted, Selected, Spec, Tie, TieTarget};
+use crate::{Payload, Statement};
 
 /// `ZKFS`, the first four bytes of every statement.
 const MAGIC: &[u8; 4] = b"ZKFS";
 
-/// The only statement version this reads.
-const VERSION: u8 = 1;
+/// The only statement version this reads. Version 1 was the testnet line's on
+/// zkFOL 0.5.0: its lookups carried a chunk width and it had no permuted groups.
+const VERSION: u8 = 2;
 
-/// The only cell width version 1 writes.
+/// The only cell width this version writes.
 const WIDTH_I64: u8 = 0;
-
-/// A statement as the wire carries it: the spec, the cube's width, and the public
-/// columns whole. The witness is absent, which is the point of it.
-pub struct Statement {
-    pub spec: Spec,
-    pub num_vars: usize,
-    pub public: Vec<Vec<i64>>,
-}
 
 /// A cursor over the statement bytes. Every read is fallible and none can run off
 /// the end, so a truncated or hostile statement is a `None` rather than a panic.
@@ -91,6 +81,15 @@ impl<'a> Reader<'a> {
         (n <= self.bytes.len() - self.at + 1).then_some(n)
     }
 
+    /// One selection: the cells it names, each a `(slot, row)`.
+    fn cells(&mut self) -> Option<Vec<(u32, u32)>> {
+        let mut cells = Vec::new();
+        for _ in 0..self.count()? {
+            cells.push((self.u32()?, self.u32()?));
+        }
+        Some(cells)
+    }
+
     fn done(&self) -> bool {
         self.at == self.bytes.len()
     }
@@ -133,7 +132,7 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
 
     let mut word_lookups = Vec::new();
     for _ in 0..r.count()? {
-        word_lookups.push((r.usize()?, r.usize()?, r.usize()?));
+        word_lookups.push((r.usize()?, r.usize()?));
     }
 
     let mut selected = Vec::new();
@@ -148,13 +147,22 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
         }
         let mut selections = Vec::new();
         for _ in 0..r.count()? {
-            let mut cells = Vec::new();
-            for _ in 0..r.count()? {
-                cells.push((r.u32()?, r.u32()?));
-            }
-            selections.push(cells);
+            selections.push(r.cells()?);
         }
         selected.push(Selected { columns, values, selections });
+    }
+
+    let mut permuted = Vec::new();
+    for _ in 0..r.count()? {
+        let mut columns = Vec::new();
+        for _ in 0..r.count()? {
+            columns.push(r.usize()?);
+        }
+        let mut pairs = Vec::new();
+        for _ in 0..r.count()? {
+            pairs.push((r.cells()?, r.cells()?));
+        }
+        permuted.push(Permuted { columns, pairs });
     }
 
     let mut point_ties = Vec::new();
@@ -191,6 +199,7 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
     // Trailing bytes mean this is not the statement it claims to be. Refusing them
     // keeps the encoding canonical: one statement, one byte string, one digest.
     r.done().then_some(Statement {
+        num_vars,
         spec: Spec {
             num_cols,
             num_public,
@@ -198,11 +207,11 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
             program,
             word_lookups,
             selected,
+            permuted,
             point_ties,
             reads,
         },
-        num_vars,
-        public,
+        public: Payload::I64(public),
     })
 }
 
@@ -253,38 +262,14 @@ fn hush() {
 }
 
 fn verified(statement: &[u8], proof: &[u8]) -> bool {
-    let Some(stmt) = parse(statement) else {
+    let Some(statement) = parse(statement) else {
         return false;
     };
 
-    if stmt.public.len() != stmt.spec.num_public {
-        return false;
-    }
-
-    let (num_vars, num_cols) = (stmt.num_vars, stmt.spec.num_cols);
-    *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stmt.spec);
-
-    let Ok(pp) = setup_pp(num_vars, num_cols, None) else {
-        return false;
-    };
-
+    // A proof that does not read back panics in the decoder, which `verify` answers
+    // `false` to. The shape is the balanced one: a node holds the statement alone.
     let proof = zinc_protocol::Proof::<F>::read_transcription_bytes_exact(proof);
-    let public_trace = runtime::trace(stmt.public, num_vars);
-
-    let proj_ideal = |ideal: &IdealOrZero<<RuntimeUair<i64> as Uair>::Ideal>,
-                      field_cfg: &<F as PrimeField>::Config| {
-        ideal.map(|i| DegreeOneIdeal::from_with_cfg(i, field_cfg))
-    };
-
-    ZincPlusPiop::<Cfg, RuntimeUair<i64>, F, D>::verify::<_, PERFORM_CHECKS>(
-        &pp,
-        proof,
-        &public_trace,
-        num_vars,
-        zinc_protocol::project_scalar_fn,
-        proj_ideal,
-    )
-    .is_ok()
+    statement.verify(proof, None).is_ok()
 }
 
 /// The C entry point a JVM binds: `1` when the proof establishes the statement,
@@ -342,7 +327,7 @@ pub extern "C" fn zkfol_verifier_id() -> *const std::os::raw::c_char {
     static ID: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 
     ID.get_or_init(|| {
-        std::ffi::CString::new(format!("zkfol-statement-v{VERSION}/{}", crate::BACKEND))
+        std::ffi::CString::new(format!("zkfol-statement-v{VERSION}/{}", crate::backend()))
             .expect("the id has no interior nul")
     })
     .as_ptr()
@@ -351,7 +336,7 @@ pub extern "C" fn zkfol_verifier_id() -> *const std::os::raw::c_char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{run, Payload};
+    use crate::proved;
 
     /// A real proof answered from the wire statement alone.
     ///
@@ -407,9 +392,8 @@ mod tests {
 
             // Prove, then keep only what a spend would carry.
             let num_public = dumped.spec.num_public;
-            *SPEC.lock().unwrap() = Some(dumped.spec);
             crate::measure::LAST_PROOF.lock().unwrap().clear();
-            run(Payload::I64(dumped.columns), dumped.num_vars, num_public, None)
+            proved(dumped.spec, Payload::I64(dumped.columns), dumped.num_vars, None)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let proof = crate::measure::LAST_PROOF.lock().unwrap().clone();
             assert!(!proof.is_empty(), "{name}: the macro did not capture the proof");
@@ -417,7 +401,10 @@ mod tests {
             // The statement parses to what the prover was given.
             let parsed = parse(&statement).unwrap_or_else(|| panic!("{name}: statement unread"));
             assert_eq!(parsed.num_vars, dumped.num_vars, "{name}: num_vars");
-            assert_eq!(parsed.public.len(), num_public, "{name}: public columns");
+            let Payload::I64(public) = &parsed.public else {
+                panic!("{name}: the wire carries i64 cells and nothing else");
+            };
+            assert_eq!(public.len(), num_public, "{name}: public columns");
 
             assert!(verify(&statement, &proof), "{name}: a real proof was refused");
 
@@ -511,10 +498,8 @@ mod tests {
                 let name = path.file_stem().unwrap().to_string_lossy().to_string();
                 let dumped = crate::measure::parse_dump(&std::fs::read_to_string(path).unwrap());
                 let statement = std::fs::read(path.with_extension("stmt")).unwrap();
-                let num_public = dumped.spec.num_public;
-                *SPEC.lock().unwrap() = Some(dumped.spec);
                 crate::measure::LAST_PROOF.lock().unwrap().clear();
-                run(Payload::I64(dumped.columns), dumped.num_vars, num_public, None)
+                proved(dumped.spec, Payload::I64(dumped.columns), dumped.num_vars, None)
                     .unwrap_or_else(|e| panic!("{name}: {e}"));
                 let proof = crate::measure::LAST_PROOF.lock().unwrap().clone();
                 (name, statement, proof)

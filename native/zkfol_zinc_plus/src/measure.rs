@@ -16,8 +16,8 @@
 
 use std::sync::Mutex;
 
-use crate::runtime::{Op, Spec, SPEC};
-use crate::{run, Payload};
+use crate::runtime::{Op, Spec};
+use crate::{proved, Payload};
 
 /// The serialized bytes of the last proof produced, for measuring what they
 /// compress to. Written by the `prove_verify!` macro under `cfg(test)`.
@@ -36,16 +36,17 @@ fn measure_at(
 ) -> Result<(usize, f64, f64), String> {
     let rows = 1usize << num_vars;
 
-    *SPEC.lock().unwrap() = Some(Spec {
+    let spec = Spec {
         num_cols,
         num_public: 1,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Add],
         word_lookups: vec![],
         selected: vec![],
+        permuted: vec![],
         point_ties: vec![],
         reads: vec![],
-    });
+    };
 
     // col0 counts up, col1 is its negation, every other column is zero.
     let mut columns: Vec<Vec<i64>> = Vec::with_capacity(num_cols);
@@ -55,7 +56,7 @@ fn measure_at(
         columns.push(vec![0i64; rows]);
     }
 
-    let report = run(Payload::I64(columns), num_vars, 1, row_len)?;
+    let report = proved(spec, Payload::I64(columns), num_vars, row_len)?;
     Ok((report.proof_bytes, report.prove_ms, report.verify_ms))
 }
 
@@ -137,16 +138,17 @@ fn every_tier_verifies_at_the_default_shape() {
     let rows = 1usize << NUM_VARS;
 
     // col0 - col1 = 0, both columns counting up so no cell is negative.
-    *SPEC.lock().unwrap() = Some(Spec {
+    let spec = Spec {
         num_cols: COLS,
         num_public: 1,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
         word_lookups: vec![],
         selected: vec![],
+        permuted: vec![],
         point_ties: vec![],
         reads: vec![],
-    });
+    };
 
     let payload = |tier: &str| match tier {
         "i64" => Payload::I64(counting(rows, COLS, |i| i as i64, 0)),
@@ -156,7 +158,7 @@ fn every_tier_verifies_at_the_default_shape() {
 
     println!();
     for tier in ["i64", "int768", "int7040"] {
-        let chosen = run(payload(tier), NUM_VARS, 1, None)
+        let chosen = proved(spec.clone(), payload(tier), NUM_VARS, None)
             .unwrap_or_else(|e| panic!("{tier} tier: {e}"));
         println!(
             "{:>8}  default shape: {:>8} bytes, prove {:>6.1} ms, verify {:>5.1} ms",
@@ -164,7 +166,7 @@ fn every_tier_verifies_at_the_default_shape() {
         );
         let mut row_len = 64usize;
         while row_len <= rows {
-            let at = run(payload(tier), NUM_VARS, 1, Some(row_len))
+            let at = proved(spec.clone(), payload(tier), NUM_VARS, Some(row_len))
                 .map(|r| r.proof_bytes.to_string())
                 .unwrap_or_else(|e| format!("FAILED: {e}"));
             let mark = if at == chosen.proof_bytes.to_string() { "  <- chosen" } else { "" };
@@ -264,16 +266,17 @@ fn where_the_encoder_stops_at_each_cell_width() {
     const COLS: usize = 4;
     let rows = 1usize << NUM_VARS;
 
-    *SPEC.lock().unwrap() = Some(Spec {
+    let spec = Spec {
         num_cols: COLS,
         num_public: 1,
         shifts: vec![],
         program: vec![Op::Up(0), Op::Up(1), Op::Const(-1), Op::Mul, Op::Add],
         word_lookups: vec![],
         selected: vec![],
+        permuted: vec![],
         point_ties: vec![],
         reads: vec![],
-    });
+    };
 
     // The panics are the answer here, so stop them printing a backtrace each.
     let previous = std::panic::take_hook();
@@ -291,7 +294,7 @@ fn where_the_encoder_stops_at_each_cell_width() {
                 _ => Payload::Huge(counting(rows, COLS, limb(110), vec![0; 110])),
             };
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                run(payload(), NUM_VARS, 1, Some(row_len))
+                proved(spec.clone(), payload(), NUM_VARS, Some(row_len))
             }));
             match outcome {
                 Ok(Ok(_)) => widest = row_len,
@@ -342,6 +345,11 @@ pub(crate) fn parse_dump(text: &str) -> Dumped {
         assert_eq!(word(tokens, at), label, "expected section {label}");
         number(tokens, at) as usize
     }
+    fn cells(tokens: &[&str], at: &mut usize) -> Vec<(u32, u32)> {
+        (0..number(tokens, at))
+            .map(|_| (number(tokens, at) as u32, number(tokens, at) as u32))
+            .collect()
+    }
 
     let tokens: Vec<&str> = text.split_whitespace().collect();
     let tokens = tokens.as_slice();
@@ -371,11 +379,7 @@ pub(crate) fn parse_dump(text: &str) -> Dumped {
         .collect();
 
     let word_lookups = (0..labelled(tokens, &mut at, "word_lookups"))
-        .map(|_| {
-            let column = number(tokens, &mut at) as usize;
-            let width = number(tokens, &mut at) as usize;
-            (column, width, number(tokens, &mut at) as usize)
-        })
+        .map(|_| (number(tokens, &mut at) as usize, number(tokens, &mut at) as usize))
         .collect();
 
     let selected = (0..labelled(tokens, &mut at, "selected"))
@@ -394,6 +398,19 @@ pub(crate) fn parse_dump(text: &str) -> Dumped {
                 })
                 .collect();
             crate::runtime::Selected { columns, values, selections }
+        })
+        .collect();
+
+    let permuted = (0..labelled(tokens, &mut at, "permuted"))
+        .map(|_| {
+            let columns: Vec<usize> = (0..number(tokens, &mut at))
+                .map(|_| number(tokens, &mut at) as usize)
+                .collect();
+            let count = number(tokens, &mut at);
+            let pairs = (0..count)
+                .map(|_| (cells(tokens, &mut at), cells(tokens, &mut at)))
+                .collect();
+            crate::runtime::Permuted { columns, pairs }
         })
         .collect();
 
@@ -429,6 +446,7 @@ pub(crate) fn parse_dump(text: &str) -> Dumped {
             program,
             word_lookups,
             selected,
+            permuted,
             point_ties,
             reads,
         },
@@ -493,11 +511,9 @@ fn how_far_a_real_proof_compresses() {
         let text = std::fs::read_to_string(&path).expect("read dump");
         let dumped = parse_dump(&text);
         let (cols, rows) = (dumped.columns.len(), dumped.columns[0].len());
-        let num_public = dumped.spec.num_public;
-        *SPEC.lock().unwrap() = Some(dumped.spec);
         LAST_PROOF.lock().unwrap().clear();
 
-        run(Payload::I64(dumped.columns), dumped.num_vars, num_public, None)
+        proved(dumped.spec, Payload::I64(dumped.columns), dumped.num_vars, None)
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let raw = LAST_PROOF.lock().unwrap().clone();
         assert!(!raw.is_empty(), "the macro did not capture the proof");

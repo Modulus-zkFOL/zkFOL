@@ -25,20 +25,25 @@ defmodule Zkfol.Uair.Wire do
   given.
 
       magic     4   "ZKFS"
-      version   1   0x01
+      version   1   0x02
       num_vars  4
       num_cols  4
       num_public 4
-      width     1   0 = i64, the only width version 1 writes
+      width     1   0 = i64, the only width this version writes
       shifts        n x (u32 column, u32 amount)
       program       n x (u8 op, i64 arg); op 0 up, 1 down, 2 const, 3 add, 4 mul
-      lookups       n x (u32 column, u32 width, u32 chunk)
+      lookups       n x (u32 column, u32 width)
       selected      n x group; group = cols, values (u64), selections
                     selection = n x (u32 slot, u32 row)
+      permuted      n x group; group = cols, pairs; pair = selection, selection
       ties          n x (u32 column, u32 row, u8 kind, u32 target); kind 0 broadcast
       reads         n x (u32 value_row, bit_rows, u32 result_row)
       public        num_public x 2^num_vars cells, column major, i64 each, uncounted
                     because num_public and num_vars already say how many there are
+
+  Version 1 was this format on zkFOL 0.5.0: a lookup carried a chunk width after its
+  table width, and there were no permuted groups. The first eighteen bytes, which are
+  all a node reads of a contract's rule, are laid out as they were.
 
   The digest is SHA-256. Ergo hashes with Blake2b256, and this does not, because
   Blake2b256 is a distinct parameterisation rather than a truncation of the Blake2b-512
@@ -55,11 +60,9 @@ defmodule Zkfol.Uair.Wire do
   alias Zkfol.Uair.Plain
 
   @magic "ZKFS"
-  @version 1
+  @version 2
   @width_i64 0
   @broadcast 0
-
-  @ops %{up: 0, down: 1, const: 2, add: 3, mul: 4}
 
   @doc "I am `uair` as the statement bytes a spend carries."
   @spec encode(Uair.t()) :: {:ok, binary()} | {:error, Refusal.t()}
@@ -69,9 +72,10 @@ defmodule Zkfol.Uair.Wire do
        <<@magic, @version, Uair.num_vars(uair)::32, Uair.num_cols(uair)::32, uair.num_public::32,
          @width_i64>> <>
          counted(uair.shifts, fn {column, amount} -> <<column::32, amount::32>> end) <>
-         counted(uair.program, fn {op, arg} -> <<Map.fetch!(@ops, op), arg::signed-64>> end) <>
-         counted(uair.word_lookups, fn {c, w, k} -> <<c::32, w::32, k::32>> end) <>
+         counted(uair.program, &op/1) <>
+         counted(Uair.word_lookups(uair), fn {column, width} -> <<column::32, width::32>> end) <>
          counted(uair.selected_lookups, &group/1) <>
+         counted(uair.permuted_lookups, &pairs/1) <>
          counted(uair.point_ties, &tie/1) <>
          counted(reads(uair.mode), &read/1) <>
          public}
@@ -96,14 +100,29 @@ defmodule Zkfol.Uair.Wire do
     <<length(written)::32>> <> IO.iodata_to_binary(written)
   end
 
+  # An op and its argument; the two that take none write zero.
+  @spec op(Uair.op()) :: binary()
+  defp op({:up, column}), do: <<0, column::signed-64>>
+  defp op({:down, shift}), do: <<1, shift::signed-64>>
+  defp op({:const, k}), do: <<2, k::signed-64>>
+  defp op(:add), do: <<3, 0::64>>
+  defp op(:mul), do: <<4, 0::64>>
+
   @spec group(Zkfol.ZincPlus.Selected.t()) :: binary()
   defp group(selected) do
     counted(selected.columns, &<<&1::32>>) <>
       counted(selected.values, &<<&1::64>>) <>
-      counted(selected.selections, fn cells ->
-        counted(cells, fn {slot, row} -> <<slot::32, row::32>> end)
-      end)
+      counted(selected.selections, &selection/1)
   end
+
+  @spec pairs(Zkfol.ZincPlus.Permuted.t()) :: binary()
+  defp pairs(permuted) do
+    counted(permuted.columns, &<<&1::32>>) <>
+      counted(permuted.pairs, fn {one, other} -> selection(one) <> selection(other) end)
+  end
+
+  @spec selection([{non_neg_integer(), non_neg_integer()}]) :: binary()
+  defp selection(cells), do: counted(cells, fn {slot, row} -> <<slot::32, row::32>> end)
 
   @spec tie(Zkfol.ZincPlus.Tie.t()) :: binary()
   defp tie(%{column: column, row: row, target: {:broadcast, target}}),

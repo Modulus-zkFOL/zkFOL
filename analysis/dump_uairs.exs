@@ -25,6 +25,9 @@ alias Zkfol.Uair.{Plain, Composed}
 defmodule Dump do
   def ints(list), do: Enum.map_join(list, " ", &to_string/1)
 
+  def cells(selection),
+    do: "#{length(selection)} " <> Enum.map_join(selection, " ", fn {s, r} -> "#{s} #{r}" end)
+
   def reads(%Plain{}), do: []
   def reads(%Composed{reads: rs}), do: for(r <- rs, do: {r.value_row, r.bit_rows, r.result_row})
 
@@ -42,16 +45,20 @@ defmodule Dump do
       "program #{length(uair.program)} " <>
         Enum.map_join(uair.program, " ", fn
           {op, arg} -> "#{op} #{arg}"
+          op -> "#{op} 0"
         end),
-      "word_lookups #{length(uair.word_lookups)} " <>
-        Enum.map_join(uair.word_lookups, " ", fn {a, b, c} -> "#{a} #{b} #{c}" end),
+      "word_lookups #{length(Uair.word_lookups(uair))} " <>
+        Enum.map_join(Uair.word_lookups(uair), " ", fn {a, b} -> "#{a} #{b}" end),
       "selected #{length(uair.selected_lookups)} " <>
         Enum.map_join(uair.selected_lookups, " ", fn g ->
           "#{length(g.columns)} #{ints(g.columns)} #{length(g.values)} #{ints(g.values)} " <>
             "#{length(g.selections)} " <>
-            Enum.map_join(g.selections, " ", fn sel ->
-              "#{length(sel)} " <> Enum.map_join(sel, " ", fn {s, r} -> "#{s} #{r}" end)
-            end)
+            Enum.map_join(g.selections, " ", &cells/1)
+        end),
+      "permuted #{length(uair.permuted_lookups)} " <>
+        Enum.map_join(uair.permuted_lookups, " ", fn g ->
+          "#{length(g.columns)} #{ints(g.columns)} #{length(g.pairs)} " <>
+            Enum.map_join(g.pairs, " ", fn {one, other} -> cells(one) <> " " <> cells(other) end)
         end),
       "point_ties #{length(uair.point_ties)} " <>
         Enum.map_join(uair.point_ties, " ", fn t ->

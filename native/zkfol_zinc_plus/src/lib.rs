@@ -29,7 +29,7 @@ use config::{
 };
 use runtime::{Op, Permuted, RuntimeUair, Selected, Spec, Tie, SPEC, WRITING};
 
-fn backend() -> &'static str {
+pub(crate) fn backend() -> &'static str {
     static BACKEND: OnceLock<String> = OnceLock::new();
 
     BACKEND.get_or_init(|| {
@@ -53,12 +53,12 @@ struct PcsParams {
 }
 
 #[derive(rustler::NifMap)]
-struct Report {
-    prove_ms: f64,
-    verify_ms: f64,
+pub(crate) struct Report {
+    pub(crate) prove_ms: f64,
+    pub(crate) verify_ms: f64,
     num_vars: usize,
     public_cols: usize,
-    proof_bytes: usize,
+    pub(crate) proof_bytes: usize,
     backend: String,
     /// The proof itself, not just its length.
     ///
@@ -318,6 +318,24 @@ pub(crate) fn run(
         backend,
         proof: serialized,
     })
+}
+
+/// Prove and verify `payload` under `spec`, as `verdict` does for a queued job:
+/// the tests' way in, since they have no caller to mail a verdict to.
+#[cfg(test)]
+pub(crate) fn proved(
+    spec: Spec,
+    payload: Payload,
+    num_vars: usize,
+    row_len: Option<usize>,
+) -> Result<Report, String> {
+    *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(spec.clone());
+    let statement = Statement {
+        num_vars,
+        public: public(&payload, spec.num_public),
+        spec,
+    };
+    run(payload, statement, None, row_len)
 }
 
 impl Statement {

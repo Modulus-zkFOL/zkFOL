@@ -30,6 +30,14 @@ defmodule Examples.EContract do
   # pay-to-public-key script. Its secret is 1, so a node's tests can sign for it.
   @signer Base.decode16!("0F6B39A5B637A8403F03714361C319298C406D2100ED836F413CD9E4C98A996E")
 
+  # The escrow a node's tests build and spend. Its buyer is `@signer`; its seller is the
+  # key whose secret is 2; `@escrowed` is the id of the box; `@timeout` is the height in
+  # its register. An id is a hash over a box's whole serialization, so it is the node's
+  # to say: its `EscrowSpec` holds the facts here against the box it builds.
+  @seller Base.decode16!("58AE754290F345EC57867441C69045725A019A75B681DDB91C0126BF5B33F034")
+  @escrowed Base.decode16!("D615C30D7D34B4605B83877114539404C7C8E908ABF8C42CDC92D2D45D5C9DF6")
+  @timeout 1000
+
   # Stand-ins for three Blake2b256 digests, as the eight words a node splits one into.
   @payee for k <- 1..8, do: 0x9000_0000 + k * 7919
   @script for k <- 1..8, do: 0x1000_0000 + k
@@ -124,6 +132,102 @@ defmodule Examples.EContract do
   @spec closing(pos_integer(), pos_integer(), pos_integer()) :: [non_neg_integer()]
   def closing(h, v, nx) do
     [h, v, nx] ++ @script ++ @box ++ [v, 0] ++ @payee ++ @box ++ [0] ++ zeros() ++ zeros()
+  end
+
+  @doc """
+  I am the escrow rule: three keys a box's registers name, and two places its money goes.
+
+  The whole value is paid to the seller's key or back to the buyer's, and to nobody
+  else. The buyer or the arbiter releases it to the seller. The seller or the arbiter
+  refunds it to the buyer. And from the height the box names, the buyer takes it back
+  alone, so a seller who never answers cannot hold it for ever.
+
+  Nobody's signature moves it anywhere else: a key says which of the two happens, and
+  the rule says where the money is. So the arbiter is trusted to choose between the
+  parties and with nothing more, and a buyer who releases has paid the seller and no
+  one beside.
+
+  Whether a key signed is a fact the node writes, 1 or 0, so either of two is their sum
+  being past zero. The payment carries the id of the box it answers to, as a vesting
+  payment does, so two escrows cannot be settled by one payment.
+  """
+  @spec escrow() :: Rel.t()
+  def escrow do
+    scalars =
+      rel :escrow do
+        escrow(sb, ss, sa, h, tm, v, av) do
+          av = v
+          sb + sa > 0
+        end
+
+        escrow(sb, ss, sa, h, tm, v, av) do
+          av = v
+          ss + sa > 0
+        end
+
+        escrow(sb, ss, sa, h, tm, v, av) do
+          av = v
+          sb = 1
+          h >= tm
+        end
+      end
+
+    [{_scalars, released}, {_same, refunded}, {_again, reclaimed}] = scalars.clauses
+    head = for {name, _fact} <- escrow_bindings(), do: {:var, name}
+    to_buyer = same(:a, :b) ++ same(:t, :i)
+
+    %{
+      scalars
+      | arity: length(head),
+        clauses: [
+          {head, released ++ same(:a, :s) ++ same(:t, :i)},
+          {head, refunded ++ to_buyer},
+          {head, reclaimed ++ to_buyer}
+        ]
+    }
+  end
+
+  @doc """
+  I am what the node fills each parameter of `escrow/0` with, in the head's order.
+
+  The box's registers are its terms: the buyer's key in R4, the seller's in R5, the
+  arbiter's in R6, each as the 32 bytes a key is known by, and the timeout in R7. `sb`,
+  `ss` and `sa` are whether each of those keys signed. `b` and `s` are the same two
+  registers read as words, to hold output 0's script `a` to. The arbiter is never paid,
+  so its key is read for its signature alone. `h` is the height output 0 says it was
+  made at, which a block before that height does not accept.
+  """
+  @spec escrow_bindings() :: [Contract.binding()]
+  def escrow_bindings do
+    [
+      sb: {:signed_by, :self, 4},
+      ss: {:signed_by, :self, 5},
+      sa: {:signed_by, :self, 6},
+      h: {:creation, {:output, 0}},
+      tm: {:reg_long, :self, 7, 0},
+      v: {:value, :self},
+      av: {:value, {:output, 0}}
+    ] ++
+      digest(:b, &{:reg_word, :self, 4, &1}) ++
+      digest(:s, &{:reg_word, :self, 5, &1}) ++
+      digest(:i, &{:box_id, :self, &1}) ++
+      digest(:a, &{:script, {:output, 0}, &1}) ++
+      digest(:t, &{:reg_word, {:output, 0}, 4, &1})
+  end
+
+  @doc """
+  I am a transaction settling the escrow a node's tests build: the facts a node would
+  derive from one that `signers` signed, whose output 0 is under the script `paid`
+  names and is dated at height `h`.
+  """
+  @spec settling([:buyer | :seller | :arbiter], [non_neg_integer()], pos_integer()) ::
+          [non_neg_integer()]
+  def settling(signers, paid, h) do
+    signed = for party <- [:buyer, :seller, :arbiter], do: if(party in signers, do: 1, else: 0)
+    box = split(@escrowed)
+
+    signed ++
+      [h, @timeout, @held, @held] ++ split(@signer) ++ split(@seller) ++ box ++ paid ++ box
   end
 
   @doc """
@@ -243,6 +347,117 @@ defmodule Examples.EContract do
   end
 
   @doc """
+  I am the five settlements of one escrow, each with its proof, for a node to spend.
+
+  The buyer releases, the arbiter releases, the seller refunds, the arbiter refunds,
+  and at the timeout the buyer takes the money back. One commitment opens for all
+  five. The registers say who the three are, so it is the commitment of every escrow
+  anybody makes under this rule, and one address is all of them.
+
+  These are the facts of transactions a node's tests build, the key ids and the box id
+  as the node computes them, so the same five are spent there through its validation.
+  """
+  @spec an_escrow_settles_five_ways() :: [Contract.t()]
+  example an_escrow_settles_five_ways do
+    {buyer, seller, before} = {split(@signer), split(@seller), @timeout - 10}
+
+    spends =
+      for context <- [
+            settling([:buyer], seller, before),
+            settling([:arbiter], seller, before),
+            settling([:seller], buyer, before),
+            settling([:arbiter], buyer, before),
+            settling([:buyer], buyer, @timeout)
+          ] do
+        {:ok, contract} = Contract.build(solved(escrow(), context), escrow_bindings())
+        assert Keyword.values(contract.facts) == [1 | context]
+        contract
+      end
+
+    assert [_one] = Enum.uniq_by(spends, &{&1.commitment, &1.rule, &1.descriptor})
+    assert length(Enum.uniq_by(spends, & &1.statement)) == 5
+    assert byte_size(hd(spends).descriptor) == 265
+    spends
+  end
+
+  @doc """
+  I am the whole of who may send an escrow where: every set of signers, each place the
+  money could go, the block before the timeout and the block of it.
+
+  Forty-eight transactions, and the twenty-five that settle are exactly these: to the
+  seller when the buyer or the arbiter signed; to the buyer when the seller or the
+  arbiter signed, and from the timeout when the buyer did. Nothing settles to a third
+  key whoever signs, all three together included, and nothing settles unsigned.
+  """
+  @spec an_escrow_pays_only_as_its_signers_may() :: [{[atom()], atom(), pos_integer()}]
+  example an_escrow_pays_only_as_its_signers_may do
+    payees = [seller: split(@seller), buyer: split(@signer), stranger: @payee]
+
+    asked =
+      for b <- [[], [:buyer]],
+          s <- [[], [:seller]],
+          a <- [[], [:arbiter]],
+          {payee, paid} <- payees,
+          h <- [@timeout - 1, @timeout],
+          do: {{b ++ s ++ a, payee, h}, solve(escrow(), settling(b ++ s ++ a, paid, h))}
+
+    may? = fn
+      signers, :seller, _h ->
+        :buyer in signers or :arbiter in signers
+
+      signers, :buyer, h ->
+        :seller in signers or :arbiter in signers or (:buyer in signers and h >= @timeout)
+
+      _signers, :stranger, _h ->
+        false
+    end
+
+    settled = for {settlement, {:ok, _statement, _trace}} <- asked, do: settlement
+    refused = for {_settlement, {:error, Zkfol.Witness, refusal, _trace}} <- asked, do: refusal
+
+    assert settled ==
+             for(
+               {{signers, payee, h}, _answer} <- asked,
+               may?.(signers, payee, h),
+               do: {signers, payee, h}
+             )
+
+    assert {length(asked), length(settled), length(refused)} == {48, 25, 23}
+    assert [{:no_answer, %{relation: :escrow}}] = Enum.uniq(refused)
+    settled
+  end
+
+  @doc """
+  I am what a settlement leaves to whoever sends it: every fact moved up by one, on its
+  own, and the moves the oracle still believes.
+
+  A signature more never stops one. The height and the timeout are read only where the
+  buyer takes the money back, and there the height may be later and the timeout may
+  not. A release does not read who the buyer is, nor a refund who the seller is. That
+  is all that moves. The amount in and the amount out, the box's id, the key output 0
+  pays and the id it carries are held in every settlement, whoever signed it.
+  """
+  @spec a_settlement_leaves_the_money_to_nobody() :: %{atom() => [atom()]}
+  example a_settlement_leaves_the_money_to_nobody do
+    {buyer, seller} = {split(@signer), split(@seller)}
+
+    free =
+      Map.new(
+        [
+          released: settling([:buyer], seller, @timeout - 10),
+          refunded: settling([:arbiter], buyer, @timeout - 10),
+          reclaimed: settling([:buyer], buyer, @timeout)
+        ],
+        fn {name, context} -> {name, freed(solved(escrow(), context), escrow_bindings())} end
+      )
+
+    assert free.released == [:sb, :ss, :sa, :h, :tm | words(:b)]
+    assert free.refunded == [:sb, :ss, :sa, :h, :tm | words(:s)]
+    assert free.reclaimed == [:ss, :sa, :h | words(:s)]
+    free
+  end
+
+  @doc """
   I am a contract spend, checked the way a node will check one.
 
   The node holds the rule, the descriptor and a transaction. It hashes the first two
@@ -324,8 +539,8 @@ defmodule Examples.EContract do
   @spec a_clause_leaves_only_what_it_does_not_read() :: %{atom() => [atom()]}
   example a_clause_leaves_only_what_it_does_not_read do
     free = %{
-      continuing: freed(continuing(900, 5 * @cap, 900)),
-      closing: freed(closing(2340, 600_000_000_000, 2340))
+      continuing: freed(solved(continuing(900, 5 * @cap, 900)), bindings()),
+      closing: freed(solved(closing(2340, 600_000_000_000, 2340)), bindings())
     }
 
     assert free.continuing == [:h | words(:t)]
@@ -480,15 +695,15 @@ defmodule Examples.EContract do
   end
 
   # The parameters whose fact, moved up by one with nothing else touched, the predicate
-  # still holds for: the ones the clause this context goes down does not read.
-  @spec freed([non_neg_integer()]) :: [atom()]
-  defp freed(context) do
-    statement = solved(context)
+  # still holds for: the ones the clause this spend goes down does not read.
+  @spec freed(Statement.t(), [Contract.binding()]) :: [atom()]
+  defp freed(statement, bindings) do
     pred = Statement.pred(statement)
     witness = Statement.witness(statement)
-    {:ok, opened} = Statement.opened(statement, Keyword.keys(bindings()))
+    {:ok, opened} = Statement.opened(statement, Keyword.keys(bindings))
 
-    for {"vest." <> name, row, 1} <- Statement.claims(opened),
+    for {label, row, 1} <- Statement.claims(opened),
+        [_relation, name] <- [String.split(label, ".")],
         Semantics.valid?(pred, moved(witness, row, Interpretation.at(witness, row, 1) + 1)),
         do: String.to_existing_atom(name)
   end
@@ -506,6 +721,10 @@ defmodule Examples.EContract do
 
   @spec zeros() :: [0]
   defp zeros, do: List.duplicate(0, 8)
+
+  # A digest as the eight words a node reads it as, most significant first.
+  @spec split(<<_::256>>) :: [non_neg_integer()]
+  defp split(digest), do: for(<<word::32 <- digest>>, do: word)
 
   # Two digests agreeing, word for word; one of them may be the words themselves.
   @spec same(atom(), atom() | [non_neg_integer()]) :: [Zkfol.Lang.Term.goal()]

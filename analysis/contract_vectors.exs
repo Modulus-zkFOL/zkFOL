@@ -22,7 +22,9 @@
 # whose secret is 1, named in the descriptor, and of whichever key the box's R4 names.
 # The proof is the proof alone, and the node's tests put the signature in front of it.
 # The eighth asks about that key's signature and is spent without it, down the clause a
-# height opens.
+# height opens. The last five are one escrow box settled each way it can be, at the facts
+# of the transactions the node's tests build, so their rule, descriptor and commitment
+# are the same bytes.
 alias Examples.EContract
 
 deflated = fn proof ->
@@ -38,11 +40,13 @@ hex = &Base.encode16(&1, case: :lower)
 vectors =
   Enum.zip(
     ~w(vest-continue vest-continue-later vest-close no-facts whole-value signed-whole
-       signed-register signed-or-late),
+       signed-register signed-or-late escrow-release escrow-release-arbiter escrow-refund
+       escrow-refund-arbiter escrow-reclaim),
     EContract.one_commitment_opens_every_spend() ++
       [EContract.a_rule_absent_holds_for_anything(), EContract.a_box_that_moves_whole()] ++
       EContract.a_box_only_its_key_moves() ++
-      [List.last(EContract.a_signature_asked_about_is_not_always_needed())]
+      [List.last(EContract.a_signature_asked_about_is_not_always_needed())] ++
+      EContract.an_escrow_settles_five_ways()
   )
 
 path = System.get_env("VECTORS") || "/tmp/contract-vectors.txt"

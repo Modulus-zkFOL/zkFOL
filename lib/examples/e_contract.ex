@@ -36,7 +36,7 @@ defmodule Examples.EContract do
   # its register. An id is a hash over a box's whole serialization, so it is the node's
   # to say: its `EscrowSpec` holds the facts here against the box it builds.
   @seller Base.decode16!("58AE754290F345EC57867441C69045725A019A75B681DDB91C0126BF5B33F034")
-  @escrowed Base.decode16!("D615C30D7D34B4605B83877114539404C7C8E908ABF8C42CDC92D2D45D5C9DF6")
+  @escrowed Base.decode16!("360A1606C5362B1DD91D8E25C102910E7C55886ECE41E8A289CEA42B686634AB")
   @timeout 1000
 
   # Stand-ins for three Blake2b256 digests, as the eight words a node splits one into.

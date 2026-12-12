@@ -26,6 +26,10 @@ defmodule Examples.EContract do
   # What the box of `a_box_that_moves_whole/0` holds: one coin.
   @held 1_000_000_000
 
+  # What the curve's generator is known by as a key: the Blake2b256 of its
+  # pay-to-public-key script. Its secret is 1, so a node's tests can sign for it.
+  @signer Base.decode16!("0F6B39A5B637A8403F03714361C319298C406D2100ED836F413CD9E4C98A996E")
+
   # Stand-ins for three Blake2b256 digests, as the eight words a node splits one into.
   @payee for k <- 1..8, do: 0x9000_0000 + k * 7919
   @script for k <- 1..8, do: 0x1000_0000 + k
@@ -154,6 +158,43 @@ defmodule Examples.EContract do
            ]
 
     contract
+  end
+
+  @doc """
+  I am a box only its key moves: the whole value to output 0, and a signature.
+
+  The fact `s` is 1 when the key signed the spending transaction, and the rule says it
+  must be, so nothing derives the spend nobody signed. Which key is the descriptor's
+  to say and not the rule's: handed a register to read the key from, the same rule
+  bytes lock a box whose owner is whoever its creator wrote there, under another
+  commitment.
+  """
+  @spec a_box_only_its_key_moves() :: [Contract.t()]
+  example a_box_only_its_key_moves do
+    owned =
+      rel :owned do
+        owned(v, av, s) do
+          av = v
+          s = 1
+        end
+      end
+
+    moved = fn s ->
+      Pipeline.run(Pipeline.default(), %Statement{rels: [owned], args: [@held, @held, s]})
+    end
+
+    assert {:ok, statement, _trace} = moved.(1)
+    assert {:error, Zkfol.Witness, {:no_answer, %{relation: :owned}}, _trace} = moved.(0)
+
+    value = [v: {:value, :self}, av: {:value, {:output, 0}}]
+    {:ok, named} = Contract.build(statement, value ++ [s: {:signed, @signer}])
+    {:ok, by_register} = Contract.build(statement, value ++ [s: {:signed_by, :self, 4}])
+
+    assert List.last(named.facts) == {{:signed, @signer}, 1}
+    assert List.last(by_register.facts) == {{:signed_by, :self, 4}, 1}
+    assert named.rule == by_register.rule
+    assert named.commitment != by_register.commitment
+    [named, by_register]
   end
 
   @doc """

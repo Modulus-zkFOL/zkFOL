@@ -16,9 +16,11 @@
 #
 # The first three are spends of one vesting box, two continuing and one closing, so their
 # rule, descriptor and commitment are the same bytes. The fourth binds no fact at all: its
-# descriptor is the presence alone. The last holds a box to moving whole to output 0, and
+# descriptor is the presence alone. The fifth holds a box to moving whole to output 0, and
 # its facts are two values and no hash, so a node's test can build the transaction they
-# are true of.
+# are true of. The last two are that rule with a signature asked for as well: of the key
+# whose secret is 1, named in the descriptor, and of whichever key the box's R4 names.
+# The proof is the proof alone, and the node's tests put the signature in front of it.
 alias Examples.EContract
 
 deflated = fn proof ->
@@ -33,9 +35,11 @@ hex = &Base.encode16(&1, case: :lower)
 
 vectors =
   Enum.zip(
-    ~w(vest-continue vest-continue-later vest-close no-facts whole-value),
+    ~w(vest-continue vest-continue-later vest-close no-facts whole-value signed-whole
+       signed-register),
     EContract.one_commitment_opens_every_spend() ++
-      [EContract.a_rule_absent_holds_for_anything(), EContract.a_box_that_moves_whole()]
+      [EContract.a_rule_absent_holds_for_anything(), EContract.a_box_that_moves_whole()] ++
+      EContract.a_box_only_its_key_moves()
   )
 
 path = System.get_env("VECTORS") || "/tmp/contract-vectors.txt"

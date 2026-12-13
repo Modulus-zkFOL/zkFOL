@@ -68,6 +68,7 @@ defmodule Examples.ERefusal do
       {:unliftable_term, %{term: {:papply, :f, []}}},
       {:unresolved_within_budget, %{reductions: 100_000}},
       {:value_exceeds_cell, %{value: Integer.pow(2, 7040)}},
+      {:value_exceeds_statement, %{value: Integer.pow(2, 62)}},
       {:verifier_rejected, %{said: "verifier failed: ProofRejected"}},
       {:witness_length_not_declared, %{declared: 16, witness: 5}},
       {:witness_unsatisfies_schedule, %{column: 3}},

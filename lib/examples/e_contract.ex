@@ -433,6 +433,32 @@ defmodule Examples.EContract do
   end
 
   @doc """
+  I am every settlement of the escrow, under the one commitment.
+
+  A box is created before anyone knows who will sign for it or where its money will go.
+  The twenty-five settlements `an_escrow_pays_only_as_its_signers_may/0` finds, signed by
+  one party or several, to the seller or the buyer, before the timeout and at it, are
+  each built here. The rule and the descriptor come out the same bytes every time, so
+  one address is all of them, and only the facts and the proof move.
+  """
+  @spec every_settlement_opens_the_one_box() :: Contract.t()
+  example every_settlement_opens_the_one_box do
+    paid = %{seller: split(@seller), buyer: split(@signer)}
+
+    spends =
+      for {signers, payee, h} <- an_escrow_pays_only_as_its_signers_may() do
+        context = settling(signers, paid[payee], h)
+        {:ok, contract} = Contract.build(solved(escrow(), context), escrow_bindings())
+        contract
+      end
+
+    assert length(Enum.uniq_by(spends, & &1.statement)) == 25
+    assert [box] = Enum.uniq_by(spends, &{&1.commitment, &1.rule, &1.descriptor})
+    assert box.commitment == hd(an_escrow_settles_five_ways()).commitment
+    box
+  end
+
+  @doc """
   I am what a settlement leaves to whoever sends it: every fact moved up by one, on its
   own, and the moves the oracle still believes.
 

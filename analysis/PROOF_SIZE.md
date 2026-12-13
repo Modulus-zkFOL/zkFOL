@@ -311,6 +311,68 @@ without a magic number. That decision belongs with the version 2 format
 decision, since both are answering the same question about what a proof is
 allowed to cost.
 
+## 2d. zkFOL 0.7.0 moves the real proofs again, in both directions
+
+Measured on 2026-12-12 and 2026-12-13 after merging zkFOL 0.7.0, which moves the
+zinc-plus pin from `66776a3` to `55bf115`. Both lines were measured on one host,
+by the same test, each from dumps written by its own `analysis/dump_uairs.exs`:
+Intel Xeon @ 2.30GHz, 4 cores, 15 GiB, Linux 6.18.44, rustc 1.91.0, cargo
+release, gzip 1.12. The 0.5.0 figures reproduce the table of section 2c byte
+for byte, so sizes carry between hosts as that section says they do.
+
+| statement | cols 0.5.0 | cols 0.7.0 | raw 0.5.0 | raw 0.7.0 | gzip -9 0.5.0 | gzip -9 0.7.0 | inline on 0.7.0 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `hop(5)` | 12 | 10 | 161291 | 48206 | 19265 | 12845 | fits |
+| `hop(16)` | 12 | 10 | 161291 | 48206 | 19023 | 13181 | fits |
+| `hop(64)` | 12 | 10 | 161291 | 48206 | 18929 | 13077 | fits |
+| `fibonacci(10000)` doubled mod 7919 | 38 | 71 | 269790 | 160363 | 54546 | 50742 | fits |
+| `fibonacci(32)` registers | 6 | 11 | 65102 | 65849 | 28255 | 30048 | fits |
+| `power(2^32)` | 7 | 12 | 67258 | 67997 | 29778 | 31161 | fits |
+| `fibonacci(32)` registers mod | 8 | 25 | 96777 | 92943 | 33542 | 39302 | fits |
+| `fibonacci(64)` registers mod | 8 | 25 | 104830 | 100812 | 39672 | 46180 | fits |
+| `fibonacci(128)` registers mod | 8 | 25 | 116055 | 111853 | 48617 | 54845 | fits |
+| `fibonacci(256)` registers mod | 8 | 25 | 130900 | 129138 | 58413 | 62542 | fits |
+| `fibonacci(512)` registers mod | 8 | 25 | 148501 | 171163 | 74546 | 85404 | **over** |
+| `fibonacci(1000)` registers mod | 8 | 25 | 148501 | 171163 | 79640 | 93941 | **over** |
+| `fibonacci(2000)` registers mod | 8 | 25 | 176410 | 200936 | 95055 | 117404 | **over** |
+
+What the table shows:
+
+**The pointer statements got much smaller.** `hop` goes from 161291 bytes to
+48206, and from about nineteen kilobytes deflated to about thirteen. The doubled
+kernel goes from 269790 to 160363. Section 2c found it 7646 bytes over a fixed
+256 KiB inflate cap. The node has since replaced that cap with what its cost
+model can pay for, so that is now the bound to hold a proof against.
+
+**Everything with a bounded value got wider.** 0.7.0 spells a bounded value in
+four 8-bit limb columns, so `registers mod` commits 25 columns where it
+committed 8, and the plain `registers` and `power` statements 11 and 12 where
+they committed 6 and 7. Raw sizes move by a few percent either way up to 512
+trace rows, and `registers mod` is 15% larger at 1024. Deflated sizes go up at
+every length: for `registers mod` by 17% at 64 trace rows and 7% at 512.
+
+**The inline limit on `registers mod` is still 512 trace rows, with less room.**
+512 rows deflates to 62542 bytes, 2993 under the field, where it had 7122 to
+spare. 1024 rows is over on both lines.
+
+The statements a Modulus contract makes are eight rows deep and behave like the
+second group. Measured from `Zkfol.Contract.build/3` on both lines, same host,
+deflated as a raw DEFLATE stream at level 9, which is how a spend carries one:
+
+| contract spend | cols 0.5.0 | cols 0.7.0 | rule 0.5.0 | rule 0.7.0 | raw 0.5.0 | raw 0.7.0 | deflated 0.5.0 | deflated 0.7.0 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| vesting, continuing | 66 | 90 | 6345 | 10585 | 113225 | 96417 | 15729 | 20925 |
+| vesting, no facts bound | 66 | 90 | 6345 | 10585 | 204689 | 187961 | 30101 | 35126 |
+| whole value moved | 3 | 3 | 249 | 253 | 1236 | 1232 | 317 | 392 |
+| one signature | 4 | 4 | 321 | 325 | 1268 | 1264 | 317 | 395 |
+| signature or height | 6 | 10 | 657 | 1369 | 40203 | 39354 | 6446 | 6624 |
+| escrow, released | 51 | 63 | 6441 | 8569 | 62917 | 59816 | 6834 | 8942 |
+
+A contract's rule travels with every spend of it, so the rule column is paid
+each time. Raw proofs are smaller on 0.7.0 for every row and deflated proofs are
+larger for every row, which matters to a chain that prices the inflated length
+and stores the deflated one.
+
 ## 3. Remaining levers, largest first
 
 0. **The authors say the same thing, and name their fix.** ePrint 2026/855,

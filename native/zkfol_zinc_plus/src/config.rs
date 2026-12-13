@@ -10,6 +10,11 @@
 //! combination-ring types; binary columns keep i64 codewords at every
 //! width, since bits never hold big values.
 //!
+//! At the `55bf115` pin the type called `MillerRabin` runs Baillie-PSW, a
+//! base-2 Miller-Rabin round and then a strong Lucas test. Its own doc says
+//! the name is historical and why one round was not enough for a prime the
+//! prover can steer.
+//!
 //! The NTT modulus is where we leave the paper's own instantiation, which
 //! benchmarks over F65537 (ePrint 2026/855, section 2). A radix-8 NTT needs
 //! a root of unity of order `codeword_len`, and a codeword is
@@ -18,11 +23,18 @@
 //! `row_len` at 8192, which binds: `balanced_row_len` reaches for roughly
 //! `16 * sqrt(poly_size)` and passes 8192 at about a million trace rows.
 //!
-//! F7340033 is the fix, and it is not ours: it arrives as the one commit
-//! `mariari/zinc-plus` carries on top of `NethermindEth/zinc-plus`, "a
-//! 23-bit NTT field admitting 2^20 codewords". `7340033 - 1 = 7 * 2^20`, so
+//! F7340033 is the fix, and it is not ours: it arrives as a commit of
+//! `mariari/zinc-plus`, "a 23-bit NTT field admitting 2^20 codewords", which
+//! is on no branch of `NethermindEth/zinc-plus`. `7340033 - 1 = 7 * 2^20`, so
 //! the ceiling is `2^20 / 8 = 131072`, which `balanced_row_len` would not
 //! reach until roughly 67 million trace rows.
+//!
+//! This header used to call that the one commit the fork carries. Counted on
+//! 2026-12-13 against every branch of `NethermindEth/zinc-plus`, the fork
+//! carries 51 commits of its own at the `55bf115` pin, 31 at `66776a3` and 11
+//! at `b87cbc7`. Six of the 51 are verifier changes the fork titles
+//! "Soundness:", so the pin is a reviewed dependency only as far as the fork
+//! has been reviewed.
 
 use crypto_bigint::U64;
 use crypto_primitives::{
@@ -43,8 +55,15 @@ use zip_plus::{
 /// Degree + 1 of the protocol's polynomials, including the trace.
 pub const D: usize = 32;
 const INT_LIMBS: usize = U64::LIMBS;
-/// Four limbs: main-beta projects through the fixed secp256k1 prime,
-/// so the modulus type must hold exactly 256 bits.
+/// Four limbs, so the projecting prime is a 256-bit one.
+///
+/// At the `55bf115` pin `ZincTypes::FIXED_PROJECTING_PRIME` is `None` unless a
+/// bundle sets it, and no bundle here does. So the prime of step 1 is drawn
+/// from the transcript after the witness commitments, at exactly the width of
+/// `Fmod`, which is this many limbs. The fixed secp256k1 prime this comment
+/// used to name is what `66776a3` projected through; the pin's own doc on that
+/// constant says pinning one is only for arithmetizations that hold modulo that
+/// specific prime.
 pub const FIELD_LIMBS: usize = U64::LIMBS * 4;
 /// Repetition factor for the linear code, an inverse rate.
 pub const REP_FACTOR: usize = 8;
@@ -72,8 +91,9 @@ pub const NUM_COLUMN_OPENINGS: usize = <BinaryCfg as ZipTypes>::NUM_COLUMN_OPENI
 /// comfortably; four do not.
 ///
 /// Measured per tier against zinc-plus `b87cbc7`, walking `row_len` up until
-/// the encoder gives out. **Not yet re-measured against the `66776a3` pin this
-/// version moved to**, so treat the number as carried over rather than current:
+/// the encoder gives out, and again on 2026-12-12 against the `55bf115` pin
+/// with the same result. It was never re-measured against `66776a3`, the pin
+/// between the two:
 ///
 /// ```text
 ///     i64  widest that encodes and verifies:  16384   first failure: 32768 panicked

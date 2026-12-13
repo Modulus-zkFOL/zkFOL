@@ -11,6 +11,10 @@ to `zip-plus/src/merkle.rs`. Purely additive: `MerkleProof` and every existing
 call site are untouched, so applying it changes no behaviour until something
 calls the new path.
 
+Checked on 2026-12-13 against `mariari/zinc-plus` at `55bf115`, the pin zkFOL
+0.7.0 builds on: the patch still applies cleanly there, its eight tests pass, and
+the byte table below comes out the same.
+
 Apply and test with:
 
 ```

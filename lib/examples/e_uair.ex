@@ -598,7 +598,7 @@ defmodule Examples.EUair do
 
     [narrow, wide] = Enum.map([20, 21], emitted)
 
-    assert {:ok, <<"ZKFS", 1, _rest::binary>>} = Wire.encode(narrow)
+    assert {:ok, <<"ZKFS", 2, _rest::binary>>} = Wire.encode(narrow)
     assert backend.(narrow) == ZincPlus.pcs_params().backend
 
     assert backend.(wide) == ZincPlus.pcs_params().backend <> "/int768"

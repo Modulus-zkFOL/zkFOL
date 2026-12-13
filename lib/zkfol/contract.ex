@@ -35,6 +35,11 @@ defmodule Zkfol.Contract do
   and the prover must not be the one to write it. That holds with no bindings at all:
   a rule that sees nothing of its spend is still the node's to claim.
 
+  A fact is under `2^62`, and so is every cell the rule works out from its facts. The
+  statement declares i64 cells, the prover takes a trace there only while every value of
+  it is under that bound, and `Zkfol.Uair.Wire` refuses to write any other. The bound is
+  on every fact the descriptor lists, read by the clause a spend goes down or not.
+
   A fact no constraint takes up is refused: the rule would hold for every value of it,
   which is never what binding it meant. A fact one clause reads and another does not is
   the rule's business; `Examples.EContract` sweeps which those are.

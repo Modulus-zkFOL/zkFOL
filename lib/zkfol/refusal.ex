@@ -170,6 +170,9 @@ defmodule Zkfol.Refusal do
   defp said({:value_exceeds_cell, %{value: value}}),
     do: {:out_of_range, "witness value #{value} does not fit 7040-bit cells"}
 
+  defp said({:value_exceeds_statement, %{value: value}}),
+    do: {:out_of_range, "value #{value} needs cells wider than the i64 a statement declares"}
+
   defp said({:constant_exceeds_cell, %{constant: k}}),
     do: {:out_of_range, "predicate constant #{k} does not fit the program's i64 cells"}
 

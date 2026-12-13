@@ -45,6 +45,12 @@ defmodule Zkfol.Uair.Wire do
   table width, and there were no permuted groups. The first eighteen bytes, which are
   all a node reads of a contract's rule, are laid out as they were.
 
+  The width covers every column of the trace, the witness's as well as the public ones.
+  The prover takes a trace at the narrowest cells that hold every value of it, and a
+  proof made at wider cells cannot be opened by a reader of these bytes. So a statement
+  is written only for a trace the prover takes at i64, every cell under `2^62`, and any
+  other is refused.
+
   The digest is SHA-256. Ergo hashes with Blake2b256, and this does not, because
   Blake2b256 is a distinct parameterisation rather than a truncation of the Blake2b-512
   that OTP's crypto offers, and a commitment neither side can compute is worth less than
@@ -58,6 +64,7 @@ defmodule Zkfol.Uair.Wire do
   alias Zkfol.Uair
   alias Zkfol.Uair.Composed
   alias Zkfol.Uair.Plain
+  alias Zkfol.ZincPlus
 
   @magic "ZKFS"
   @version 2
@@ -67,7 +74,8 @@ defmodule Zkfol.Uair.Wire do
   @doc "I am `uair` as the statement bytes a spend carries."
   @spec encode(Uair.t()) :: {:ok, binary()} | {:error, Refusal.t()}
   def encode(uair = %Uair{}) do
-    with {:ok, public} <- public_cells(uair) do
+    with :ok <- ZincPlus.narrow(uair.columns),
+         {:ok, public} <- public_cells(uair) do
       {:ok,
        <<@magic, @version, Uair.num_vars(uair)::32, Uair.num_cols(uair)::32, uair.num_public::32,
          @width_i64>> <>

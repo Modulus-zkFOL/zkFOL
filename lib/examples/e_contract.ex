@@ -219,16 +219,20 @@ defmodule Examples.EContract do
   @doc """
   I am a transaction settling the escrow a node's tests build: the facts a node would
   derive from one that `signers` signed, whose output 0 is under the script `paid`
-  names and is dated at height `h`.
+  names and is dated at height `h`. The box's register holds `timeout`.
   """
-  @spec settling([:buyer | :seller | :arbiter], [non_neg_integer()], pos_integer()) ::
-          [non_neg_integer()]
-  def settling(signers, paid, h) do
+  @spec settling(
+          [:buyer | :seller | :arbiter],
+          [non_neg_integer()],
+          pos_integer(),
+          pos_integer()
+        ) :: [non_neg_integer()]
+  def settling(signers, paid, h, timeout \\ @timeout) do
     signed = for party <- [:buyer, :seller, :arbiter], do: if(party in signers, do: 1, else: 0)
     box = split(@escrowed)
 
     signed ++
-      [h, @timeout, @held, @held] ++ split(@signer) ++ split(@seller) ++ box ++ paid ++ box
+      [h, timeout, @held, @held] ++ split(@signer) ++ split(@seller) ++ box ++ paid ++ box
   end
 
   @doc """
@@ -456,6 +460,47 @@ defmodule Examples.EContract do
     assert free.refunded == [:sb, :ss, :sa, :h, :tm | words(:s)]
     assert free.reclaimed == [:ss, :sa, :h | words(:s)]
     free
+  end
+
+  @doc """
+  I am the widest number a box can hand its rule: `2^62 - 1`.
+
+  A fact is a cell of the statement, and a statement is written only where the prover
+  takes every cell at i64. A release does not read the timeout, and the timeout's column
+  is in its statement all the same. So an escrow whose register holds `2^62 - 1` settles
+  all five ways under the one commitment, and one whose register holds `2^62` settles
+  none: each spend is refused by that value before anything is proved.
+
+  The refusal is the spender's news, and it comes too late for the box. Whoever creates
+  an escrow writes the register, and nothing here is asked when they do.
+  """
+  @spec a_register_past_the_width_settles_for_nobody() :: Refusal.t()
+  example a_register_past_the_width_settles_for_nobody do
+    {buyer, seller, edge} = {split(@signer), split(@seller), Integer.pow(2, 62)}
+
+    settled = fn timeout ->
+      for {signers, paid, h} <- [
+            {[:buyer], seller, @timeout},
+            {[:arbiter], seller, @timeout},
+            {[:seller], buyer, @timeout},
+            {[:arbiter], buyer, @timeout},
+            {[:buyer], buyer, timeout}
+          ] do
+        context = settling(signers, paid, h, timeout)
+        Contract.build(solved(escrow(), context), escrow_bindings())
+      end
+    end
+
+    spends = for {:ok, contract} <- settled.(edge - 1), do: contract
+    assert length(spends) == 5
+    assert [Zkfol.ZincPlus.pcs_params().backend] == Enum.uniq(for(s <- spends, do: s.backend))
+
+    assert [hd(an_escrow_settles_five_ways()).commitment] ==
+             Enum.uniq(for(s <- spends, do: s.commitment))
+
+    assert [{:error, refusal}] = Enum.uniq(settled.(edge))
+    assert refusal == {:value_exceeds_statement, %{value: edge}}
+    refusal
   end
 
   @doc """

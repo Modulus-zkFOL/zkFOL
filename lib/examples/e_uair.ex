@@ -463,6 +463,46 @@ defmodule Examples.EUair do
     Map.new([bare_five, claimed_five, claimed_sixteen], &{Wire.digest(&1), &1})
   end
 
+  @doc """
+  A statement says which cells its proof was made at, and writes only i64. The prover
+  takes a trace at the narrowest cells that hold every value of it, the witness's with
+  the public ones. `20!` is the last factorial under that width and is proved there;
+  `21!` is proved at wider cells, so its statement is refused rather than written beside
+  a proof that does not open it. The width ends at `2^62` exactly.
+  """
+  @spec a_statement_is_written_where_it_is_proved() :: Refusal.t()
+  example a_statement_is_written_where_it_is_proved do
+    emitted = fn n ->
+      {:ok, statement, _trace} =
+        Pipeline.run(Pipeline.default(), %Statement{rels: [EFacts.factorial()], args: [n]})
+
+      {:ok, uair} = Uair.emit(Statement.pred(statement), Statement.witness(statement))
+      uair
+    end
+
+    backend = fn uair ->
+      {:ok, %Prover.Report{backend: backend}, _id} = Prover.prove_uair(uair)
+      backend
+    end
+
+    [narrow, wide] = Enum.map([20, 21], emitted)
+
+    assert {:ok, <<"ZKFS", 1, _rest::binary>>} = Wire.encode(narrow)
+    assert backend.(narrow) == ZincPlus.pcs_params().backend
+
+    assert backend.(wide) == ZincPlus.pcs_params().backend <> "/int768"
+    assert {:error, reason} = Wire.encode(wide)
+    assert {:value_exceeds_statement, %{value: 51_090_942_171_709_440_000}} = reason
+
+    edge = fn value ->
+      %{narrow | columns: List.update_at(narrow.columns, 0, &List.replace_at(&1, 0, value))}
+    end
+
+    assert {:ok, _bytes} = Wire.encode(edge.(Integer.pow(2, 62) - 1))
+    assert {:error, {:value_exceeds_statement, _}} = Wire.encode(edge.(Integer.pow(2, 62)))
+    reason
+  end
+
   ############################################################
   #                   Private Implementation                 #
   ############################################################

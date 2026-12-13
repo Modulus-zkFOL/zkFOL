@@ -126,6 +126,20 @@ defmodule Zkfol.ZincPlus do
     end)
   end
 
+  @doc """
+  I hold every cell under the narrowest width I carry, the one a statement on the wire
+  declares. One cell at or past it and the whole trace is proved at wider cells, where
+  the proof is not one the statement's reader can open.
+  """
+  @spec narrow([[integer()]]) :: :ok | {:error, Refusal.t()}
+  def narrow(columns) do
+    Refusal.refute(
+      List.flatten(columns),
+      &(&1 >= @i64_bound),
+      &{:value_exceeds_statement, %{value: &1}}
+    )
+  end
+
   @doc "I hold every program constant inside the i64 the interpreter reads."
   @spec constants_fit([{atom(), integer()}]) :: :ok | {:error, Refusal.t()}
   def constants_fit(program) do

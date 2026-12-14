@@ -185,8 +185,14 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
         reads.push((value, bits, r.usize()?));
     }
 
-    // The public cells are uncounted: num_public and num_vars already say how many.
+    // The public cells are uncounted: num_public and num_vars already say how many, and
+    // they are every byte that is left. Held to that before anything is reserved, since a
+    // short header can declare a cube no machine holds, and the allocation that fails for
+    // it aborts the process rather than returning here.
     let rows = 1usize.checked_shl(u32::try_from(num_vars).ok()?)?;
+    if num_public.checked_mul(rows)?.checked_mul(8)? != r.bytes.len() - r.at {
+        return None;
+    }
     let mut public = Vec::with_capacity(num_public);
     for _ in 0..num_public {
         let mut column = Vec::with_capacity(rows);
@@ -337,6 +343,37 @@ pub extern "C" fn zkfol_verifier_id() -> *const std::os::raw::c_char {
 mod tests {
     use super::*;
     use crate::proved;
+
+    /// A header that declares more public cells than the statement carries is refused
+    /// before anything is reserved for them.
+    ///
+    /// The cells are the one part of a statement with no count of its own, so their size
+    /// comes from the header alone, and forty-two bytes can declare a cube of 2^32 rows or
+    /// four billion columns. Reserving that much fails, and a failed allocation aborts the
+    /// process instead of panicking, so `verify`'s `catch_unwind` never sees it. Every case
+    /// below took the test binary down before the check `[E]`.
+    #[test]
+    fn a_header_that_declares_cells_it_does_not_carry_reserves_nothing() {
+        // The sections between the header and the cells, at this version.
+        const SECTIONS: usize = 6;
+        let statement = |num_vars: u32, num_public: u32, cells: usize| {
+            let mut bytes = [MAGIC.as_slice(), &[VERSION]].concat();
+            for n in [num_vars, num_public, num_public] {
+                bytes.extend(n.to_be_bytes());
+            }
+            bytes.push(WIDTH_I64);
+            bytes.extend(vec![0; 4 * SECTIONS + 8 * cells]);
+            bytes
+        };
+
+        // The same shape carrying its cells is a statement, so the sections above are
+        // this version's and the cases below reach the cells.
+        assert!(parse(&statement(3, 1, 8)).is_some());
+
+        for (num_vars, num_public) in [(31, 1), (32, 1), (32, 255), (1, u32::MAX)] {
+            assert!(parse(&statement(num_vars, num_public, 0)).is_none());
+        }
+    }
 
     /// A real proof answered from the wire statement alone.
     ///

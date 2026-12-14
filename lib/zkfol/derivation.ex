@@ -2,7 +2,8 @@ defmodule Zkfol.Derivation do
   @moduledoc """
   I am the extension a run established: the facts in callees-first order,
   the consumption between them, and the clause each fact fired. A fact is
-  its own key: nothing outside me counts my positions.
+  its own key: nothing outside me counts my positions. `bindings` retains the chosen
+  clause's source variables beside its fact, including locals absent from its arguments.
   """
 
   use TypedStruct
@@ -15,24 +16,33 @@ defmodule Zkfol.Derivation do
     # Pairs, not maps: a tuple key cannot ride the bridge.
     field(:consumed, [{fact(), [fact()]}], default: [])
     field(:clauses, [{fact(), non_neg_integer() | nil}], default: [])
+    field(:bindings, [{fact(), %{atom() => term()}}], default: [])
   end
 
   @doc """
   I am the derivation AL's journal carries, deduplicated, callees ahead of their callers;
   each fact sits beside what its calls consumed and the seq that established it.
   """
-  @spec of(AL.t(), MapSet.t(), boolean()) :: t()
-  def of(%AL{domino: %{trace: trace}, active_choicepoint: %{store: store}}, names, len?) do
-    tree = trace |> Enum.reverse() |> AL.Trace.derivation_tree(store)
-    nodes = tree |> List.wrap() |> Enum.flat_map(&walk(&1, names, len?, store))
+  @typedoc "The relations by the method each is installed as: its name and arity."
+  @type methods :: %{atom() => {atom(), non_neg_integer()}}
+
+  @spec of(AL.JAM.State.t(), methods()) :: t()
+  def of(state = %AL.JAM.State{active_choicepoint: %{store: store}}, names) do
+    nodes =
+      state
+      |> AL.Trace.derivation_tree()
+      |> calls()
+      |> Enum.flat_map(&walk(&1, names, store))
+
     facts = nodes |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
     digested = Map.new(nodes)
     ran = for fact <- facts, do: {fact, Map.fetch!(digested, fact)}
 
     %__MODULE__{
       facts: facts,
-      consumed: for({fact, {callees, _clause}} <- ran, do: {fact, callees}),
-      clauses: for({fact, {_callees, clause}} <- ran, do: {fact, clause})
+      consumed: for({fact, {callees, _clause, _bindings}} <- ran, do: {fact, callees}),
+      clauses: for({fact, {_callees, clause, _bindings}} <- ran, do: {fact, clause}),
+      bindings: for({fact, {_callees, _clause, bindings}} <- ran, do: {fact, bindings})
     }
   end
 
@@ -40,11 +50,6 @@ defmodule Zkfol.Derivation do
   @spec consumed(t(), fact()) :: [fact()]
   def consumed(%__MODULE__{consumed: consumed}, fact),
     do: consumed |> List.keyfind(fact, 0, {fact, []}) |> elem(1)
-
-  @doc "I am the 0-based seq of the clause that established one fact."
-  @spec clause(t(), fact()) :: non_neg_integer() | nil
-  def clause(%__MODULE__{clauses: clauses}, fact),
-    do: clauses |> List.keyfind(fact, 0, {fact, nil}) |> elem(1)
 
   @doc "I am what a run established of one relation: its last fact, the query's own."
   @spec root(t(), atom()) :: fact() | nil
@@ -55,30 +60,58 @@ defmodule Zkfol.Derivation do
   @spec consumption(t()) :: [{fact(), [fact()]}]
   def consumption(%__MODULE__{consumed: consumed}), do: consumed
 
-  @spec walk(map(), MapSet.t(), boolean(), map()) :: [
-          {fact(), {[fact()], non_neg_integer() | nil}}
+  # A call is a method node beside the answer it gave: the clause chosen, what it derived and
+  # the nodes beneath. Every other node only holds calls.
+  @spec calls([map()]) :: [{term(), map()}]
+  defp calls(nodes) do
+    Enum.flat_map(nodes, fn
+      %{kind: :method, label: label, children: answers} -> for a <- answers, do: {label, a}
+      %{children: kids} -> calls(kids)
+    end)
+  end
+
+  @spec walk({term(), map()}, methods(), map()) :: [
+          {fact(), {[fact()], non_neg_integer() | nil, %{atom() => term()}}}
         ]
-  defp walk(node = %{label: {_self, m, _args}, children: kids}, names, len?, store) do
-    below = Enum.flat_map(kids, &walk(&1, names, len?, store))
+  defp walk({label, answer}, names, store) do
+    kids = calls(answer.children)
+    below = Enum.flat_map(kids, &walk(&1, names, store))
 
-    if MapSet.member?(names, m) do
+    if fact?(label, names) do
       consumed =
-        for %{label: {_self, k, _args}} = kid <- kids,
-            MapSet.member?(names, k),
-            do: fact_of(kid, len?, store)
+        for {kid, kid_answer} <- kids,
+            fact?(kid, names),
+            do: fact_of(kid, kid_answer.derived, names, store)
 
-      below ++ [{fact_of(node, len?, store), {consumed, node.clause}}]
+      {_self, _method, args} = label
+      bindings = args |> List.last() |> resolved(answer.derived) |> AL.Var.subst(store)
+
+      below ++
+        [{fact_of(label, answer.derived, names, store), {consumed, answer.clause, bindings}}]
     else
       below
     end
   end
 
-  defp walk(_node, _names, _len?, _store), do: []
+  # I match a journal node to a relation by its method name and arity.
+  @spec fact?(term(), methods()) :: boolean()
+  defp fact?({_self, m, args}, names) do
+    case Map.get(names, m) do
+      {_name, arity} -> arity == length(args) - 1
+      nil -> false
+    end
+  end
 
-  @spec fact_of(map(), boolean(), map()) :: fact()
-  defp fact_of(%{label: {_self, m, args}, derived: derived}, len?, store) do
-    values = for arg <- args, do: arg |> resolved(derived) |> AL.Var.subst(store)
-    {m, if(len?, do: Enum.drop(values, -1), else: values)}
+  defp fact?(_label, _names), do: false
+
+  @spec fact_of(term(), map() | nil, methods(), map()) :: fact()
+  defp fact_of({_self, m, args}, derived, names, store) do
+    {name, arity} = Map.fetch!(names, m)
+
+    values =
+      for arg <- Enum.take(args, arity), do: arg |> resolved(derived) |> AL.Var.subst(store)
+
+    {name, values}
   end
 
   # A sequence built one call at a time was journalled with its tail still open.
@@ -100,7 +133,8 @@ defmodule Zkfol.Derivation do
     %__MODULE__{
       facts: Enum.filter(t.facts, &MapSet.member?(kept, &1)),
       consumed: Enum.filter(t.consumed, &MapSet.member?(kept, elem(&1, 0))),
-      clauses: Enum.filter(t.clauses, &MapSet.member?(kept, elem(&1, 0)))
+      clauses: Enum.filter(t.clauses, &MapSet.member?(kept, elem(&1, 0))),
+      bindings: Enum.filter(t.bindings, &MapSet.member?(kept, elem(&1, 0)))
     }
   end
 
@@ -113,8 +147,10 @@ defmodule Zkfol.Derivation do
       else: reach(consumed(t, fact) ++ rest, t, MapSet.put(seen, fact))
   end
 
-  @doc "I fill a cell unification left free: a variable reads zero."
+  @doc "I replace every variable left free by unification with zero, at any depth of the value."
   @spec free_to_zero(term()) :: term()
+  def free_to_zero(list) when is_list(list), do: Enum.map(list, &free_to_zero/1)
+  def free_to_zero({:node, term}), do: {:node, free_to_zero(term)}
   def free_to_zero(cell), do: if(AL.Var.var?(cell), do: 0, else: cell)
 end
 

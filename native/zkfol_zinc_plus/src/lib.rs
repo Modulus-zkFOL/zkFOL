@@ -2,7 +2,10 @@
 //! each call returns an id, and the verdict arrives as a message
 //! `{:zinc_plus, id, result}` addressed to the caller.
 
+#[cfg(test)]
+mod measure;
 mod config;
+mod statement;
 mod runtime;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -14,7 +17,9 @@ use std::time::Instant;
 use crypto_primitives::PrimeField;
 use rustler::types::atom::{error, ok};
 use rustler::{Encoder, Env, LocalPid, NifStruct, NifTaggedEnum, OwnedEnv};
-use zinc_protocol::ZincPlusPiop;
+use serde::{Deserialize, Serialize};
+use zinc_protocol::{Proof, ZincPlusPiop};
+use zinc_transcript::traits::GenTranscribable;
 use zinc_transcript::traits::Transcribable;
 use zinc_uair::{ideal::DegreeOneIdeal, ideal_collector::IdealOrZero, Uair};
 
@@ -22,9 +27,22 @@ use config::{
     setup_big_pp, setup_huge_pp, setup_pp, BigCfg, BigInt, Cfg, HugeCfg, HugeInt, D, F,
     NUM_COLUMN_OPENINGS, PERFORM_CHECKS, REP_FACTOR,
 };
-use runtime::{Op, RuntimeUair, Selected, Spec, Tie, SPEC};
+use runtime::{Op, Permuted, RuntimeUair, Selected, Spec, Tie, SPEC, WRITING};
 
-const BACKEND: &str = "zinc-plus-66776a3";
+pub(crate) fn backend() -> &'static str {
+    static BACKEND: OnceLock<String> = OnceLock::new();
+
+    BACKEND.get_or_init(|| {
+        let revision = include_str!("../Cargo.lock")
+            .split("[[package]]")
+            .find(|package| package.contains("name = \"zinc-protocol\"\n"))
+            .and_then(|package| package.split_once('#'))
+            .and_then(|(_source, revision)| revision.get(..7))
+            .expect("zinc-protocol is locked to a git revision");
+
+        format!("zinc-plus-{revision}")
+    })
+}
 
 #[derive(rustler::NifMap)]
 struct PcsParams {
@@ -35,95 +53,101 @@ struct PcsParams {
 }
 
 #[derive(rustler::NifMap)]
-struct Report {
-    prove_ms: f64,
-    verify_ms: f64,
+pub(crate) struct Report {
+    pub(crate) prove_ms: f64,
+    pub(crate) verify_ms: f64,
     num_vars: usize,
     public_cols: usize,
-    proof_bytes: usize,
+    pub(crate) proof_bytes: usize,
     backend: String,
+    /// The proof itself, not just its length.
+    ///
+    /// A caller that cannot get the bytes cannot build a spend, which made the
+    /// whole prover unusable for anything but measurement. Serialising costs one
+    /// copy of at most a few hundred kilobytes against tens of milliseconds of
+    /// proving, so it is not worth a flag to turn off.
+    proof: Vec<u8>,
 }
 
 mod atoms {
-    rustler::atoms! { up, down, add, mul, constant = "const", zinc_plus }
+    rustler::atoms! { zinc_plus }
 }
 
 /// The trace payload as Elixir tags it, one variant per cell width.
-#[derive(NifTaggedEnum)]
-enum Payload {
+#[derive(NifTaggedEnum, Serialize, Deserialize)]
+pub(crate) enum Payload {
     I64(Vec<Vec<i64>>),
     Big(Vec<Vec<Vec<u64>>>),
     Huge(Vec<Vec<Vec<u64>>>),
 }
 
+/// What `zkfol_verify` checks a proof against: the spec, the cube size and the public columns.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Statement {
+    pub(crate) num_vars: usize,
+    pub(crate) spec: Spec,
+    pub(crate) public: Payload,
+}
+
 struct Job {
     pid: LocalPid,
     id: u64,
-    spec: Spec,
+    statement: Statement,
     payload: Payload,
-    num_vars: usize,
+    export: Option<String>,
 }
 
 static JOBS: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn decode_program(program: Vec<(rustler::types::atom::Atom, i64)>) -> Result<Vec<Op>, String> {
-    program
-        .into_iter()
-        .map(|(op, arg)| {
-            if op == atoms::up() {
-                Ok(Op::Up(arg as usize))
-            } else if op == atoms::down() {
-                Ok(Op::Down(arg as usize))
-            } else if op == atoms::constant() {
-                Ok(Op::Const(arg))
-            } else if op == atoms::add() {
-                Ok(Op::Add)
-            } else if op == atoms::mul() {
-                Ok(Op::Mul)
-            } else {
-                Err("unknown op".to_string())
-            }
-        })
-        .collect()
-}
-
-/// One queued UAIR, as Elixir's Payload struct decodes.
+/// The compiled UAIR fields used by the prover; inspection metadata stays in Elixir.
 #[derive(NifStruct)]
-#[module = "Zkfol.ZincPlus.Payload"]
-struct Request {
-    num_cols: usize,
+#[module = "Zkfol.Uair"]
+struct CompiledUair {
     num_public: usize,
     shifts: Vec<(usize, usize)>,
-    program: Vec<(rustler::types::atom::Atom, i64)>,
-    cells: Payload,
-    word_lookups: Vec<(usize, usize, usize)>,
+    program: Vec<Op>,
     selected_lookups: Vec<Selected>,
+    permuted_lookups: Vec<Permuted>,
     point_ties: Vec<Tie>,
-    reads: Vec<(usize, Vec<usize>, usize)>,
-    num_vars: usize,
 }
 
 /// Queue the statement and return the id its verdict will answer to.
 #[rustler::nif]
-fn prove_fol(env: Env, request: Request) -> Result<u64, String> {
-    let program = decode_program(request.program)?;
+fn prove_fol(
+    env: Env,
+    uair: CompiledUair,
+    cells: Payload,
+    num_vars: usize,
+    word_lookups: Vec<(usize, usize)>,
+    reads: Vec<(usize, Vec<usize>, usize)>,
+    export: Option<String>,
+) -> Result<u64, String> {
+    let num_cols = match &cells {
+        Payload::I64(columns) => columns.len(),
+        Payload::Big(columns) | Payload::Huge(columns) => columns.len(),
+    };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let job = Job {
         pid: env.pid(),
         id,
-        spec: Spec {
-            num_cols: request.num_cols,
-            num_public: request.num_public,
-            shifts: request.shifts,
-            program,
-            word_lookups: request.word_lookups,
-            selected: request.selected_lookups,
-            point_ties: request.point_ties,
-            reads: request.reads,
+        statement: Statement {
+            num_vars,
+            public: public(&cells, uair.num_public),
+            spec: Spec {
+                num_cols,
+                num_public: uair.num_public,
+                shifts: uair.shifts,
+                program: uair.program,
+                word_lookups,
+                selected: uair.selected_lookups,
+                permuted: uair.permuted_lookups,
+                point_ties: uair.point_ties,
+                reads,
+            },
         },
-        payload: request.cells,
-        num_vars: request.num_vars,
+        payload: cells,
+        export,
     };
 
     JOBS.get_or_init(|| {
@@ -171,11 +195,16 @@ fn panic_said(payload: &(dyn std::any::Any + Send)) -> String {
 /// becomes an error verdict, not a dead thread.
 fn verdict(job: Job) {
     let (pid, id) = (job.pid, job.id);
-    let num_public = job.spec.num_public;
-    *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(job.spec);
+    // The prover thread serialises against itself, but not against a host calling
+    // `zkfol_verify` in the same process, and both write the spec. See WRITING.
+    let _writing = WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some(job.statement.spec.clone());
 
     let verdict = catch_unwind(AssertUnwindSafe(|| {
-        run(job.payload, job.num_vars, num_public)
+        run(job.payload, job.statement, job.export, None)
     }))
     .unwrap_or_else(|payload| Err(panic_said(payload.as_ref())));
 
@@ -194,85 +223,161 @@ fn send_verdict(pid: LocalPid, id: u64, verdict: &Result<Report, String>) {
     });
 }
 
-/// The one prove-and-verify driver, expanded per configuration: a macro
-/// rather than a generic, so the trait bounds live only in zinc-plus.
-macro_rules! prove_verify {
-    ($cfg:ty, $cell:ty, $pp:expr, $trace:expr, $num_vars:expr, $public:expr, $backend:expr) => {{
+/// Bind the payload's cell width: its configuration and cell types, its trace and its public
+/// parameters, for `body`. A macro rather than a generic, so the trait bounds live only in
+/// zinc-plus.
+///
+/// `cols` is the statement's whole column count and `row_len` a caller's own commitment
+/// shape, or `None` for the one `balanced_row_len` picks. The shape follows from the
+/// count of all columns, which the payload of a verifier does not hold: it has the
+/// public ones only.
+macro_rules! at_width {
+    ($payload:expr, $num_vars:expr, $cols:expr, $row_len:expr, |$zt:ident, $cell:ident, $trace:ident, $pp:ident| $body:expr) => {
+        match $payload {
+            Payload::I64(columns) => {
+                type $zt = Cfg;
+                type $cell = i64;
+                let $trace = runtime::trace(columns, $num_vars);
+                let $pp = setup_pp($num_vars, $cols, $row_len)?;
+                $body
+            }
+            Payload::Big(columns) => {
+                type $zt = BigCfg;
+                type $cell = BigInt;
+                let $trace = runtime::limb_trace::<12>(columns, $num_vars);
+                let $pp = setup_big_pp($num_vars, $cols, $row_len)?;
+                $body
+            }
+            Payload::Huge(columns) => {
+                type $zt = HugeCfg;
+                type $cell = HugeInt;
+                let $trace = runtime::limb_trace::<110>(columns, $num_vars);
+                let $pp = setup_huge_pp($num_vars, $cols, $row_len)?;
+                $body
+            }
+        }
+    };
+}
+
+/// Prove the statement, write it and the proof to `export`, and check the proof as
+/// `zkfol_verify` would.
+pub(crate) fn run(
+    payload: Payload,
+    statement: Statement,
+    export: Option<String>,
+    row_len: Option<usize>,
+) -> Result<Report, String> {
+    let (num_vars, public_cols) = (statement.num_vars, statement.spec.num_public);
+    let cols = statement.spec.num_cols;
+    let backend = match payload {
+        Payload::I64(_) => backend().to_string(),
+        Payload::Big(_) => format!("{}/int768", backend()),
+        Payload::Huge(_) => format!("{}/int7040", backend()),
+    };
+
+    let (proof, prove_ms) = at_width!(payload, num_vars, cols, row_len, |Zt, Cell, trace, pp| {
         let started = Instant::now();
-        let proof = ZincPlusPiop::<$cfg, RuntimeUair<$cell>, F, D>::prove::<false, PERFORM_CHECKS>(
-            &$pp,
-            &$trace,
-            $num_vars,
+        let proof = ZincPlusPiop::<Zt, RuntimeUair<Cell>, F, D>::prove::<false, PERFORM_CHECKS>(
+            &pp,
+            &trace,
+            num_vars,
             zinc_protocol::project_scalar_fn,
         )
         .map_err(|e| format!("prover failed: {e:?}"))?;
-        let prove_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let proof_bytes = proof.get_num_bytes();
+        (proof, started.elapsed().as_secs_f64() * 1000.0)
+    });
+    let proof_bytes = proof.get_num_bytes();
 
-        let sig = RuntimeUair::<$cell>::signature();
-        let public_trace = $trace.public(&sig);
+    let mut serialized = vec![0u8; proof_bytes];
+    proof.write_transcription_bytes_exact(&mut serialized);
 
-        let proj_ideal = |ideal: &IdealOrZero<<RuntimeUair<$cell> as Uair>::Ideal>,
-                          field_cfg: &<F as PrimeField>::Config| {
-            ideal.map(|i| DegreeOneIdeal::from_with_cfg(i, field_cfg))
-        };
+    #[cfg(test)]
+    {
+        *crate::measure::LAST_PROOF.lock().unwrap() = serialized.clone();
+    }
 
-        let started = Instant::now();
-        ZincPlusPiop::<$cfg, RuntimeUair<$cell>, F, D>::verify::<_, PERFORM_CHECKS>(
-            &$pp,
-            proof,
-            &public_trace,
-            $num_vars,
-            zinc_protocol::project_scalar_fn,
-            proj_ideal,
+    if let Some(prefix) = export {
+        std::fs::write(
+            format!("{prefix}.json"),
+            serde_json::to_vec(&statement).unwrap(),
         )
-        .map_err(|e| format!("verifier failed: {e:?}"))?;
-        let verify_ms = started.elapsed().as_secs_f64() * 1000.0;
+        .and_then(|()| std::fs::write(format!("{prefix}.proof"), &serialized))
+        .map_err(|e| format!("export failed: {e}"))?;
+    }
 
-        Ok(Report {
-            prove_ms,
-            verify_ms,
-            num_vars: $num_vars,
-            public_cols: $public,
-            proof_bytes,
-            backend: $backend,
-        })
-    }};
+    let started = Instant::now();
+    statement.verify(proof, row_len)?;
+    let verify_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    Ok(Report {
+        prove_ms,
+        verify_ms,
+        num_vars,
+        public_cols,
+        proof_bytes,
+        backend,
+        proof: serialized,
+    })
 }
 
-fn run(payload: Payload, num_vars: usize, public: usize) -> Result<Report, String> {
+/// Prove and verify `payload` under `spec`, as `verdict` does for a queued job:
+/// the tests' way in, since they have no caller to mail a verdict to.
+#[cfg(test)]
+pub(crate) fn proved(
+    spec: Spec,
+    payload: Payload,
+    num_vars: usize,
+    row_len: Option<usize>,
+) -> Result<Report, String> {
+    *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(spec.clone());
+    let statement = Statement {
+        num_vars,
+        public: public(&payload, spec.num_public),
+        spec,
+    };
+    run(payload, statement, None, row_len)
+}
+
+impl Statement {
+    /// Whether `proof` establishes me, at the commitment shape the prover set up:
+    /// `row_len` if it named one, and the balanced one otherwise, which is the only
+    /// one a verifier holding the statement alone can know.
+    pub(crate) fn verify(self, proof: Proof<F>, row_len: Option<usize>) -> Result<(), String> {
+        let (num_vars, cols) = (self.num_vars, self.spec.num_cols);
+        *SPEC.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(self.spec);
+
+        at_width!(self.public, num_vars, cols, row_len, |Zt, Cell, trace, pp| {
+            let proj_ideal = |ideal: &IdealOrZero<<RuntimeUair<Cell> as Uair>::Ideal>,
+                              field_cfg: &<F as PrimeField>::Config| {
+                ideal.map(|i| DegreeOneIdeal::from_with_cfg(i, field_cfg))
+            };
+            ZincPlusPiop::<Zt, RuntimeUair<Cell>, F, D>::verify::<_, { config::CHECK_OVERFLOW }>(
+                &pp,
+                proof,
+                &trace,
+                num_vars,
+                zinc_protocol::project_scalar_fn,
+                proj_ideal,
+            )
+            .map_err(|e| format!("verifier failed: {e:?}"))
+        })
+    }
+}
+
+/// Check the proof file against the statement file. A malformed proof panics the decoder.
+pub fn check(statement: &str, proof: &str) -> Result<(), String> {
+    let read = |path: &str| std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+    let statement: Statement =
+        serde_json::from_slice(&read(statement)?).map_err(|e| format!("{statement}: {e}"))?;
+    statement.verify(Proof::read_transcription_bytes_exact(&read(proof)?), None)
+}
+
+/// The first `n` columns of the payload, the public ones.
+fn public(payload: &Payload, n: usize) -> Payload {
     match payload {
-        Payload::I64(columns) => {
-            let trace = runtime::trace(columns, num_vars);
-            let pp = setup_pp(num_vars)?;
-            prove_verify!(Cfg, i64, pp, trace, num_vars, public, BACKEND.to_string())
-        }
-        Payload::Big(columns) => {
-            let trace = runtime::limb_trace::<12>(columns, num_vars);
-            let pp = setup_big_pp(num_vars)?;
-            prove_verify!(
-                BigCfg,
-                BigInt,
-                pp,
-                trace,
-                num_vars,
-                public,
-                format!("{BACKEND}/int768")
-            )
-        }
-        Payload::Huge(columns) => {
-            let trace = runtime::limb_trace::<110>(columns, num_vars);
-            let pp = setup_huge_pp(num_vars)?;
-            prove_verify!(
-                HugeCfg,
-                HugeInt,
-                pp,
-                trace,
-                num_vars,
-                public,
-                format!("{BACKEND}/int7040")
-            )
-        }
+        Payload::I64(columns) => Payload::I64(columns[..n].to_vec()),
+        Payload::Big(columns) => Payload::Big(columns[..n].to_vec()),
+        Payload::Huge(columns) => Payload::Huge(columns[..n].to_vec()),
     }
 }
 
@@ -287,7 +392,7 @@ fn pcs_params() -> PcsParams {
         rep_factor: REP_FACTOR,
         column_openings: NUM_COLUMN_OPENINGS,
         degree: D,
-        backend: BACKEND.to_string(),
+        backend: backend().to_string(),
     }
 }
 

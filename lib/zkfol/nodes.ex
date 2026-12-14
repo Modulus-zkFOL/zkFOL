@@ -5,23 +5,20 @@ defmodule Zkfol.Nodes do
 
   ### Public API
 
-  - `reads/1`: dependencies, including those inside generated expressions.
   - `lower/2`: realize demanded terms and bank bridges in the predicate and allocation.
   - `cells/4`: derive table and generated cells from the allocation’s producers.
   - `openings/4`: bind the fields of a reachable term graph.
   """
   use TypedStruct
   alias Zkfol.{Alloc, Ast, Interpretation}
-  alias Zkfol.Phi.{Cons, Ref, Value, View}
+  alias Zkfol.Phi.{Match, Place}
+
+  require Place
 
   typedstruct enforce: true do
     field(:name, atom(), default: __MODULE__)
     field(:refs, [Ast.row_ref()])
   end
-
-  @doc "I include references inside generated expressions when judging which slots are read."
-  @spec reads(Ast.pred()) :: [Ast.row_ref()]
-  def reads(pred), do: pred |> expand(MapSet.new()) |> references()
 
   @doc "I realize the reads a predicate demands, returning their allocation beside it."
   @spec lower(Ast.pred(), [Alloc.Member.t() | Alloc.Bank.t()]) ::
@@ -36,8 +33,8 @@ defmodule Zkfol.Nodes do
       expanded = expand(pred, MapSet.new())
 
       bridges =
-        for {__MODULE__, {:suffix, bank}} <- references(expanded),
-            do: expand(bridge(Enum.find(members, &(&1.name == bank))), MapSet.new())
+        for {__MODULE__, {:suffix, source}} <- references(expanded),
+            do: expand(bridge(source), MapSet.new())
 
       unread = stored -- Ast.pointer_reads(expanded)
 
@@ -97,52 +94,47 @@ defmodule Zkfol.Nodes do
   defp definition({__MODULE__, {:read, expr}} = row), do: Ast.eq(Ast.cell(row), expr)
 
   defp definition({__MODULE__, {:node, value}} = row),
-    do: node(%Ref{id: Ast.cell(row)}, value)
+    do: node(Ast.cell(row), value)
 
-  defp bridge(%Alloc.Bank{name: bank, depth: depth}) do
-    row = {__MODULE__, {:suffix, bank}}
-    ref = %Ref{id: Ast.cell(row)}
-    head = if depth == 1, do: Ast.cell({bank, 1}), else: Enum.map(1..depth, &Ast.cell({bank, &1}))
+  defp bridge(source = {bank, dimensions}) do
+    row = {__MODULE__, {:suffix, source}}
+    id = Ast.cell(row)
+    view = %Place.View{bank: bank, head: Ast.address(:x, 1, 0), dimensions: dimensions}
+    head = Place.slice(view, 0)
 
     Ast.disj([
-      Ast.conj([Ast.eq(Ast.cell({:in, bank}), 0), Ast.eq(ref.id, 1)]),
+      Ast.conj([Ast.eq(Ast.cell({:in, bank}), 0), Ast.eq(id, 1)]),
       Ast.conj([
         Ast.eq(Ast.cell({:in, bank}), 1),
-        node(ref, Cons.new(head, %Ref{id: Ast.at(row, :x, 1, -1)}))
+        node(id, {:pair, head, {:node, Ast.at(row, :x, 1, -1)}})
       ])
     ])
   end
 
-  defp node(ref, %Ref{id: id}), do: Ast.eq(ref.id, id)
-  defp node(ref, []), do: Ast.eq(ref.id, 1)
-  defp node(ref, [h | t]), do: node(ref, Cons.new(h, t))
+  # What the node with this id holds, as equations on its fields.
+  @spec node(Ast.term_t(), term()) :: Ast.pred()
+  defp node(id, {:node, other}), do: Ast.eq(id, other)
+  defp node(id, []), do: Ast.eq(id, 1)
+  defp node(id, [h | t]), do: node(id, {:pair, h, t})
 
-  defp node(ref, %Cons{head: h, tail: t}) do
+  defp node(id, {:pair, h, t}) do
     Ast.conj([
-      Ast.eq(Ref.read(:tag, ref), 2),
-      Ast.eq(Ref.read(:head, ref), Ref.of(h).id),
-      Ast.eq(Ref.read(:tail, ref), Ref.of(t).id)
+      Ast.eq(Place.read(:tag, id), 2),
+      Ast.eq(Place.read(:head, id), elem(Place.node_of(h), 1)),
+      Ast.eq(Place.read(:tail, id), elem(Place.node_of(t), 1))
     ])
   end
 
-  defp node(ref, %View{row: {bank, 1}, col: {base, m, a}, axes: [%{row: 0, col: -1} | _]}) do
-    Ast.eq(ref.id, Ast.at({__MODULE__, {:suffix, bank}}, base, m, a))
+  # A view is the term its bank suffix bridge realizes.
+  defp node(id, %Place.View{bank: bank, head: head, dimensions: dimensions}) do
+    {:at, base, m, a} = head
+    Ast.eq(id, Ast.at({__MODULE__, {:suffix, {bank, dimensions}}}, base, m, a))
   end
 
-  defp node(ref, %View{} = view) do
-    case View.count(view) do
-      n when is_integer(n) and n >= 0 ->
-        node(ref, for(i <- 0..(n - 1)//1, do: View.slice(view, i)))
-
-      _unplaced ->
-        throw({:refused, {:unliftable_term, %{term: view}}})
-    end
-  end
-
-  defp node(ref, scalar) do
+  defp node(id, scalar) do
     Ast.conj([
-      Ast.eq(Ref.read(:tag, ref), 1),
-      Ast.eq(Ref.read(:value, ref), Value.scalar(scalar))
+      Ast.eq(Place.read(:tag, id), 1),
+      Ast.eq(Place.read(:value, id), Match.scalar(scalar))
     ])
   end
 
@@ -271,22 +263,19 @@ defmodule Zkfol.Nodes do
 
   defp generated(ref, _x, ctx), do: Map.get(ctx.defaults, Map.fetch!(ctx.rows, ref), 0)
 
-  defp ground(%Ref{id: id}, x, ctx), do: Map.get(ctx.terms, eval(id, x, ctx), :error)
-  defp ground(%Cons{head: h, tail: t}, x, ctx), do: [ground(h, x, ctx) | ground(t, x, ctx)]
-  defp ground([h | t], x, ctx), do: ground(Cons.new(h, t), x, ctx)
+  defp ground({:node, id}, x, ctx), do: Map.get(ctx.terms, eval(id, x, ctx), :error)
+  defp ground({:pair, h, t}, x, ctx), do: [ground(h, x, ctx) | ground(t, x, ctx)]
+  defp ground([h | t], x, ctx), do: [ground(h, x, ctx) | ground(t, x, ctx)]
   defp ground([], _x, _ctx), do: []
 
-  defp ground(%View{} = view, x, ctx) do
-    len =
-      case View.len(view) do
-        {m, a} -> m * x + a
-        n -> n
-      end
-
-    for i <- 0..(len - 1)//1, do: ground(View.slice(view, i), x, ctx)
+  # A list in a bank ends at column one, so its length is its head column minus one.
+  defp ground(laid, x, ctx) when Place.is_laid(laid) do
+    {:at, base, m, a} = laid.head
+    len = eval(Ast.add(Ast.mul(base, m), a - 1), x, ctx)
+    for i <- 0..(len - 1)//1, do: ground(Place.slice(laid, i), x, ctx)
   end
 
-  defp ground(value, x, ctx), do: eval(Value.scalar(value), x, ctx)
+  defp ground(value, x, ctx), do: eval(Match.scalar(value), x, ctx)
 
   defp eval(expr, x, ctx), do: Zkfol.Semantics.eval(expr, ctx.len, x, &read(&1, &2, ctx))
 end

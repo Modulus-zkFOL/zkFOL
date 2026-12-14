@@ -1,0 +1,344 @@
+diff --git a/zip-plus/src/merkle.rs b/zip-plus/src/merkle.rs
+index f663717..2c0cb55 100644
+--- a/zip-plus/src/merkle.rs
++++ b/zip-plus/src/merkle.rs
+@@ -468,3 +468,339 @@ mod tests {
+         }
+     }
+ }
++
++/// Sibling nodes authenticating several leaves against one root, written once.
++///
++/// A `MerkleProof` per opened leaf re-sends every node on its path, and paths
++/// into the same tree share their upper reaches: at 100 leaves in a tree of
++/// 2^11 the union is about a third of the concatenation, and the difference is
++/// most of what a Zip+ proof spends (see the Merkle share table in the Modulus
++/// zkFOL repository's `analysis/PROOF_SIZE.md`).
++///
++/// Nothing positional travels with the nodes. Which siblings are needed, and in
++/// what order, is a function of the leaf index set alone, and in this protocol
++/// those indices are squeezed from the Fiat-Shamir transcript, so the verifier
++/// already has them. [[multi_proof_plan]] is that function and both sides run
++/// it. The order is levels bottom-up, and ascending node index within a level.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct MerkleMultiProof {
++    /// Leaves in the tree these nodes authenticate against. A power of two.
++    pub leaf_count: usize,
++    /// The deduplicated siblings, in the canonical order above.
++    pub nodes: Vec<MtHash>,
++}
++
++/// The sibling positions an authentication of `leaf_indices` needs, per level
++/// from the leaves up, ascending within each level.
++///
++/// A sibling that is itself being opened is free: both sides already hold it,
++/// so it is not a sibling anyone has to send. That exclusion is where the
++/// saving comes from, and it is why the plan has to be computed from the whole
++/// index set rather than one leaf at a time.
++fn multi_proof_plan(leaf_count: usize, leaf_indices: &[usize]) -> Vec<Vec<usize>> {
++    let height = leaf_count.trailing_zeros() as usize;
++    let mut known: std::collections::BTreeSet<usize> = leaf_indices.iter().copied().collect();
++    let mut plan = Vec::with_capacity(height);
++    for _ in 0..height {
++        let mut level: Vec<usize> = known
++            .iter()
++            .map(|&i| i ^ 1)
++            .filter(|s| !known.contains(s))
++            .collect();
++        // `i ^ 1` swaps within each pair, so the mapped order is not sorted.
++        level.sort_unstable();
++        level.dedup();
++        plan.push(level);
++        known = known.iter().map(|&i| i >> 1).collect();
++    }
++    plan
++}
++
++impl MerkleTree {
++    /// Authenticate several leaves at once. Indices may repeat or arrive in any
++    /// order; the plan is over the set.
++    pub fn prove_many(&self, leaf_indices: &[usize]) -> Result<MerkleMultiProof, MerkleError> {
++        let leaf_count = self.layers[0].len();
++        if leaf_indices.is_empty() {
++            return Err(MerkleError::InvalidMerkleProof(
++                "A multiproof must open at least one leaf".to_owned(),
++            ));
++        }
++        if !leaf_count.is_power_of_two() {
++            return Err(MerkleError::InvalidMerkleProof(
++                "Multiproofs require a power of two leaf count".to_owned(),
++            ));
++        }
++        if let Some(&out) = leaf_indices.iter().find(|&&i| i >= leaf_count) {
++            return Err(MerkleError::InvalidLeafIndex(out));
++        }
++
++        let mut nodes = Vec::new();
++        for (level, positions) in multi_proof_plan(leaf_count, leaf_indices).iter().enumerate() {
++            for &position in positions {
++                nodes.push(self.layers[level][position].clone());
++            }
++        }
++        Ok(MerkleMultiProof { leaf_count, nodes })
++    }
++}
++
++impl MerkleMultiProof {
++    /// Rebuild the root from the opened leaves and check it.
++    ///
++    /// `leaves` pairs each opened index with the column values hashed to make
++    /// that leaf, exactly as [[MerkleProof::verify]] takes them for one leaf.
++    pub fn verify<S>(&self, root: &MtHash, leaves: &[(usize, &[S])]) -> Result<(), MerkleError>
++    where
++        S: ConstTranscribable,
++    {
++        use std::collections::BTreeMap;
++
++        if leaves.is_empty() {
++            return Err(MerkleError::InvalidMerkleProof(
++                "A multiproof must open at least one leaf".to_owned(),
++            ));
++        }
++        if !self.leaf_count.is_power_of_two() {
++            return Err(MerkleError::InvalidMerkleProof(
++                "Multiproofs require a power of two leaf count".to_owned(),
++            ));
++        }
++        if let Some(&(out, _)) = leaves.iter().find(|(i, _)| *i >= self.leaf_count) {
++            return Err(MerkleError::InvalidLeafIndex(out));
++        }
++
++        // One leaf opened twice must be opened to the same values, or the
++        // prover is claiming two different columns at one position.
++        let mut current: BTreeMap<usize, MtHash> = BTreeMap::new();
++        for (index, values) in leaves {
++            let hash = hash_column(*values);
++            if let Some(previous) = current.insert(*index, hash.clone()) {
++                if previous != hash {
++                    return Err(MerkleError::InvalidMerkleProof(format!(
++                        "Leaf {index} opened to two different columns"
++                    )));
++                }
++            }
++        }
++
++        let indices: Vec<usize> = current.keys().copied().collect();
++        let plan = multi_proof_plan(self.leaf_count, &indices);
++        let expected: usize = plan.iter().map(Vec::len).sum();
++        if expected != self.nodes.len() {
++            return Err(MerkleError::InvalidMerklePathLength {
++                expected,
++                actual: self.nodes.len(),
++            });
++        }
++
++        let height = self.leaf_count.trailing_zeros() as usize;
++        if height == 0 {
++            // A one leaf tree is its own root, and needs no siblings at all.
++            let only = current.values().next().expect("just inserted");
++            return if only == root { Ok(()) } else { Err(MerkleError::InvalidRootHash) };
++        }
++
++        let mut supplied = self.nodes.iter();
++        for (level, positions) in plan.iter().enumerate() {
++            for &position in positions {
++                current.insert(
++                    position,
++                    supplied.next().expect("length checked above").clone(),
++                );
++            }
++            // blake3 finalises the root merge differently from the rest, so the
++            // top level is not the same operation as the ones below it.
++            let is_root_level = level + 1 == height;
++            let mut next: BTreeMap<usize, MtHash> = BTreeMap::new();
++            for (&index, hash) in &current {
++                let parent = index >> 1;
++                if next.contains_key(&parent) {
++                    continue;
++                }
++                let other = current.get(&(index ^ 1)).ok_or_else(|| {
++                    MerkleError::InvalidMerkleProof(format!(
++                        "No sibling for node {index} at level {level}"
++                    ))
++                })?;
++                let (left, right) = if index % 2 == 0 { (hash, other) } else { (other, hash) };
++                let merged: MtHash = if is_root_level {
++                    hazmat::merge_subtrees_root(&left.0, &right.0, hazmat::Mode::Hash).into()
++                } else {
++                    hazmat::merge_subtrees_non_root(&left.0, &right.0, hazmat::Mode::Hash).into()
++                };
++                next.insert(parent, merged);
++            }
++            current = next;
++        }
++
++        match current.get(&0) {
++            Some(rebuilt) if rebuilt == root => Ok(()),
++            _ => Err(MerkleError::InvalidRootHash),
++        }
++    }
++
++    /// Bytes this would occupy on the wire: the node count as a `u64`, then the
++    /// nodes. No per-leaf index or leaf count, because the verifier squeezes
++    /// the indices itself and the leaf count is a public parameter.
++    pub fn transcribed_size(&self) -> usize {
++        u64::NUM_BYTES + self.nodes.len() * MtHash::NUM_BYTES
++    }
++}
++
++#[cfg(test)]
++mod multi_proof_tests {
++    use super::*;
++
++    /// Deterministic index draw, so a failure is reproducible.
++    fn draw(count: usize, leaf_count: usize, seed: u64) -> Vec<usize> {
++        let mut state = seed;
++        (0..count)
++            .map(|_| {
++                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++                ((state >> 33) as usize) % leaf_count
++            })
++            .collect()
++    }
++
++    fn tree_of(leaf_count: usize) -> (MerkleTree, Vec<Vec<i64>>) {
++        let columns: Vec<Vec<i64>> = (0..leaf_count)
++            .map(|i| (0..4).map(|j| (i * 7 + j) as i64).collect())
++            .collect();
++        let rows: Vec<Vec<i64>> = (0..4)
++            .map(|j| (0..leaf_count).map(|i| columns[i][j]).collect())
++            .collect();
++        let row_refs: Vec<&[i64]> = rows.iter().map(Vec::as_slice).collect();
++        (MerkleTree::new(&row_refs), columns)
++    }
++
++    fn opened<'a>(columns: &'a [Vec<i64>], indices: &[usize]) -> Vec<(usize, &'a [i64])> {
++        indices.iter().map(|&i| (i, columns[i].as_slice())).collect()
++    }
++
++    #[test]
++    fn a_multiproof_authenticates_every_leaf_it_opens() {
++        for log_leaves in 1..=12 {
++            let leaf_count = 1usize << log_leaves;
++            let (tree, columns) = tree_of(leaf_count);
++            for &count in &[1usize, 2, 7, 100] {
++                let indices = draw(count, leaf_count, 0xC0FFEE + log_leaves as u64);
++                let proof = tree.prove_many(&indices).expect("prove");
++                proof
++                    .verify(&tree.root(), &opened(&columns, &indices))
++                    .unwrap_or_else(|e| panic!("2^{log_leaves} leaves, {count} opened: {e:?}"));
++            }
++        }
++    }
++
++    #[test]
++    fn it_agrees_with_opening_each_leaf_on_its_own() {
++        let leaf_count = 1usize << 9;
++        let (tree, columns) = tree_of(leaf_count);
++        let indices = draw(40, leaf_count, 7);
++        for &i in &indices {
++            tree.prove(i).unwrap().verify(&tree.root(), &columns[i], i).expect("single");
++        }
++        tree.prove_many(&indices)
++            .unwrap()
++            .verify(&tree.root(), &opened(&columns, &indices))
++            .expect("batched");
++    }
++
++    #[test]
++    fn a_bent_node_is_rejected() {
++        let leaf_count = 1usize << 8;
++        let (tree, columns) = tree_of(leaf_count);
++        let indices = draw(12, leaf_count, 99);
++        let proof = tree.prove_many(&indices).unwrap();
++        for position in 0..proof.nodes.len() {
++            let mut bent = proof.clone();
++            bent.nodes[position].0[0] ^= 1;
++            assert!(
++                bent.verify(&tree.root(), &opened(&columns, &indices)).is_err(),
++                "bending node {position} went unnoticed"
++            );
++        }
++    }
++
++    #[test]
++    fn a_bent_leaf_is_rejected() {
++        let leaf_count = 1usize << 8;
++        let (tree, columns) = tree_of(leaf_count);
++        let indices = draw(12, leaf_count, 5);
++        let proof = tree.prove_many(&indices).unwrap();
++        let mut lied = columns.clone();
++        lied[indices[0]][0] += 1;
++        assert!(proof.verify(&tree.root(), &opened(&lied, &indices)).is_err());
++    }
++
++    #[test]
++    fn a_wrong_root_is_rejected() {
++        let leaf_count = 1usize << 7;
++        let (tree, columns) = tree_of(leaf_count);
++        let (other, _) = tree_of(leaf_count * 2);
++        let indices = draw(9, leaf_count, 11);
++        let proof = tree.prove_many(&indices).unwrap();
++        assert!(proof.verify(&other.root(), &opened(&columns, &indices)).is_err());
++    }
++
++    #[test]
++    fn one_leaf_cannot_be_opened_to_two_columns() {
++        let leaf_count = 1usize << 6;
++        let (tree, columns) = tree_of(leaf_count);
++        let proof = tree.prove_many(&[3, 3]).unwrap();
++        let mut other = columns[3].clone();
++        other[0] += 1;
++        let leaves: Vec<(usize, &[i64])> = vec![(3, columns[3].as_slice()), (3, other.as_slice())];
++        assert!(proof.verify(&tree.root(), &leaves).is_err());
++    }
++
++    #[test]
++    fn siblings_that_are_themselves_opened_are_not_sent() {
++        let leaf_count = 1usize << 6;
++        let (tree, columns) = tree_of(leaf_count);
++        // 0 and 1 are siblings, so neither needs sending at the leaf level.
++        let pair = tree.prove_many(&[0, 1]).unwrap();
++        let lone = tree.prove_many(&[0]).unwrap();
++        assert_eq!(pair.nodes.len(), lone.nodes.len() - 1);
++        pair.verify(&tree.root(), &opened(&columns, &[0, 1])).expect("pair");
++    }
++
++    #[test]
++    fn what_batching_saves() {
++        println!();
++        println!(
++            "{:>8} {:>8} {:>8} {:>12} {:>12} {:>8}",
++            "leaves", "h", "opened", "separate", "batched", "saved"
++        );
++        for log_leaves in [11usize, 13, 15] {
++            let leaf_count = 1usize << log_leaves;
++            let (tree, columns) = tree_of(leaf_count);
++            let indices = draw(100, leaf_count, 2026);
++            let proof = tree.prove_many(&indices).unwrap();
++            proof
++                .verify(&tree.root(), &opened(&columns, &indices))
++                .expect("verifies");
++
++            let separate: usize = indices
++                .iter()
++                .map(|&i| {
++                    let p = tree.prove(i).unwrap();
++                    3 * u64::NUM_BYTES + p.siblings.len() * MtHash::NUM_BYTES
++                })
++                .sum();
++            let batched = proof.transcribed_size();
++            println!(
++                "{:>8} {:>8} {:>8} {:>12} {:>12} {:>7.0}%",
++                leaf_count,
++                log_leaves,
++                indices.len(),
++                separate,
++                batched,
++                100.0 * (separate - batched) as f64 / separate as f64
++            );
++            assert!(batched < separate / 2, "batching should more than halve it");
++        }
++        println!();
++    }
++}

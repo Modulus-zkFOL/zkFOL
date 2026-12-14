@@ -1,0 +1,78 @@
+defmodule Zkfol.Phi.Place do
+  @moduledoc """
+  I describe declared array views and heap terms.
+
+  A view names its bank, its head column and the declared dimensions of each element.
+  Its outer sequence ends at column one. A constant head gives a fixed length; a head
+  relative to X or a pointer reads the bank's presence row.
+
+  ### Public API
+
+  - `is_laid/1`: recognize an array view.
+  - `slice/2`, `shifted/2`, `count/1`: read a view and its suffixes.
+  - `cells/3`: lay declared dimensions over scalar accesses.
+  - `presence/1`: read a view's presence cell.
+  - `node_of/1`, `read/2`: realize terms and read their heap fields.
+  """
+  use TypedStruct
+  alias Zkfol.Ast
+
+  typedstruct module: View, enforce: true do
+    @moduledoc "I am a bank view with a head address and fully declared element dimensions."
+    field(:bank, atom())
+    field(:head, Ast.address())
+    field(:dimensions, [non_neg_integer()])
+  end
+
+  @type field :: :tag | :value | :head | :tail
+  @type t :: Zkfol.Phi.Match.value()
+
+  @doc "I recognize a declared array view."
+  defguard is_laid(value) when is_struct(value, View)
+
+  @doc "I read one element using the view's declared dimensions."
+  @spec slice(View.t(), integer()) :: t()
+  def slice(%View{bank: bank, head: head, dimensions: dimensions}, i) do
+    column = shifted_by(head, i)
+    cells(dimensions, 1, &at({bank, &1}, column))
+  end
+
+  @doc "I lay nested dimensions over a function that names each scalar cell."
+  @spec cells([non_neg_integer()], non_neg_integer(), (non_neg_integer() -> t())) :: t()
+  def cells([], first, at), do: at.(first)
+
+  def cells([n | inner], first, at) do
+    stride = Enum.product(inner)
+    for i <- 0..(n - 1)//1, do: cells(inner, first + i * stride, at)
+  end
+
+  @doc "I return a view's fixed outer length, or nil when its head moves."
+  @spec count(t()) :: non_neg_integer() | nil
+  def count(%View{head: {:at, :x, 0, n}}), do: n - 1
+  def count(_value), do: nil
+
+  @doc "I read a view's presence row at its head."
+  @spec presence(View.t()) :: Ast.term_t()
+  def presence(%View{bank: bank, head: head}), do: at({:in, bank}, head)
+
+  @doc "I return the view past its first i elements."
+  @spec shifted(View.t(), integer()) :: View.t()
+  def shifted(view, i), do: %{view | head: shifted_by(view.head, i)}
+
+  @doc "I return the node realizing a place: itself when it is one, the empty list's, or a row named by it."
+  @spec node_of(t() | term()) :: {:node, Ast.term_t()}
+  def node_of(node = {:node, _id}), do: node
+  def node_of([]), do: {:node, 1}
+  def node_of(place), do: {:node, Ast.cell({Zkfol.Nodes, {:node, place}})}
+
+  @doc "I read one field of a node: its tag, value, head or tail, through the staging row when its id is no row."
+  @spec read(field(), Ast.term_t()) :: Ast.term_t()
+  def read(field, {:cell, row}), do: Ast.cell({Zkfol.Nodes, field}, row)
+  def read(field, id), do: Ast.cell({Zkfol.Nodes, field}, {Zkfol.Nodes, {:read, id}})
+
+  @spec at(Ast.row_ref(), Ast.address()) :: Ast.term_t()
+  defp at(row, {:at, base, m, a}), do: Ast.at(row, base, m, a)
+
+  @spec shifted_by(Ast.address(), integer()) :: Ast.address()
+  defp shifted_by({:at, base, m, a}, i), do: Ast.address(base, m, a - i)
+end

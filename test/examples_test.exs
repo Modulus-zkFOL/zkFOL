@@ -16,11 +16,16 @@ for module <-
         Examples.ERefusal,
         Examples.EAl,
         Examples.EAlloc,
+        Examples.EArrays,
+        Examples.EPhi,
         Examples.ENodes,
         Examples.ESudoku,
         Examples.EPassed,
         Examples.EFol,
-        Examples.EForgery
+        Examples.EForgery,
+        Examples.EContext,
+        Examples.EContract,
+        Examples.EZincPlus
       ] ++ bench do
   Module.create(
     Module.concat(module, Test),

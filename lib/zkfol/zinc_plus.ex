@@ -18,8 +18,8 @@ defmodule Zkfol.ZincPlus do
   @big_bound Integer.pow(2, 766)
   @huge_bound Integer.pow(2, 7038)
 
-  @typedoc "A word lookup: {column, table width, chunk width}."
-  @type lookup :: {non_neg_integer(), pos_integer(), pos_integer()}
+  @typedoc "A word lookup: {column, table width}."
+  @type lookup :: {non_neg_integer(), pos_integer()}
 
   typedstruct module: Selected, enforce: true do
     @typedoc """
@@ -29,6 +29,19 @@ defmodule Zkfol.ZincPlus do
     field(:columns, [non_neg_integer()])
     field(:values, [non_neg_integer()])
     field(:selections, [[{non_neg_integer(), non_neg_integer()}]])
+  end
+
+  typedstruct module: Permuted, enforce: true do
+    @typedoc """
+    One Permuted lookup group: the columns it spans and its pairs of selections, each pair
+    holding one multiset. Nothing prescribes the values.
+    """
+    field(:columns, [non_neg_integer()])
+
+    field(
+      :pairs,
+      [{[{non_neg_integer(), non_neg_integer()}], [{non_neg_integer(), non_neg_integer()}]}]
+    )
   end
 
   typedstruct module: Tie, enforce: true do
@@ -46,26 +59,6 @@ defmodule Zkfol.ZincPlus do
           {:i64, [[integer()]]}
           | {:big, [[[non_neg_integer()]]]}
           | {:huge, [[[non_neg_integer()]]]}
-
-  typedstruct module: Payload, enforce: true do
-    @typedoc "One queued UAIR, as the NIF decodes it."
-    field(:num_cols, pos_integer())
-    field(:num_public, non_neg_integer())
-    field(:shifts, [{non_neg_integer(), pos_integer()}])
-    field(:program, [{atom(), integer()}])
-    field(:cells, Zkfol.ZincPlus.cells())
-    # A column declared here proves only if every cell is under 2^width.
-    field(:word_lookups, [Zkfol.ZincPlus.lookup()], default: [])
-    # A group proves only if every selection holds the multiset.
-    field(:selected_lookups, [Zkfol.ZincPlus.Selected.t()], default: [])
-    field(:point_ties, [Zkfol.ZincPlus.Tie.t()], default: [])
-    field(:reads, [{non_neg_integer(), [non_neg_integer()], non_neg_integer()}], default: [])
-    field(:num_vars, pos_integer())
-  end
-
-  @doc "I queue an interpreted UAIR on the prover thread."
-  @spec prove_fol(Payload.t()) :: {:ok, pos_integer()} | {:error, String.t()}
-  def prove_fol(payload), do: Zkfol.ZincPlus.Native.prove_fol(payload)
 
   @typedoc """
   The pinned code's parameters: a column encodes to `rep_factor` times its cells, an
@@ -85,6 +78,9 @@ defmodule Zkfol.ZincPlus do
   @doc """
   I queue the UAIR with the prover fitting its magnitude and return an id.
 
+  `export: prefix` writes the statement to `prefix.json` and the proof to `prefix.proof`, for
+  `priv/native/zkfol_verify`. Zinc+ is not zero-knowledge: the proof reveals part of the witness.
+
   `unchecked: true` ships the payload as built, past `fits/1`. It is the door the
   negative tests need: a forgery the circuit must refuse cannot be watched being
   refused while Elixir refuses it first. No ordinary caller passes it.
@@ -97,18 +93,14 @@ defmodule Zkfol.ZincPlus do
     with :ok <- unclaimed(reads, uair.num_public),
          :ok <- if(Keyword.get(opts, :unchecked, false), do: :ok, else: fits(uair.columns)) do
       queued =
-        prove_fol(%Payload{
-          num_cols: Uair.num_cols(uair),
-          num_public: uair.num_public,
-          shifts: uair.shifts,
-          program: uair.program,
-          cells: cells(uair, values),
-          word_lookups: uair.word_lookups,
-          selected_lookups: uair.selected_lookups,
-          point_ties: uair.point_ties,
-          reads: reads,
-          num_vars: Uair.num_vars(uair)
-        })
+        Zkfol.ZincPlus.Native.prove_fol(
+          uair,
+          cells(uair, values),
+          Uair.num_vars(uair),
+          Uair.word_lookups(uair),
+          reads,
+          Keyword.get(opts, :export)
+        )
 
       with {:error, said} <- queued, do: {:error, Refusal.from_backend(said)}
     end
@@ -126,8 +118,22 @@ defmodule Zkfol.ZincPlus do
     end)
   end
 
+  @doc """
+  I hold every cell under the narrowest width I carry, the one a statement on the wire
+  declares. One cell at or past it and the whole trace is proved at wider cells, where
+  the proof is not one the statement's reader can open.
+  """
+  @spec narrow([[integer()]]) :: :ok | {:error, Refusal.t()}
+  def narrow(columns) do
+    Refusal.refute(
+      List.flatten(columns),
+      &(&1 >= @i64_bound),
+      &{:value_exceeds_statement, %{value: &1}}
+    )
+  end
+
   @doc "I hold every program constant inside the i64 the interpreter reads."
-  @spec constants_fit([{atom(), integer()}]) :: :ok | {:error, Refusal.t()}
+  @spec constants_fit([Uair.op()]) :: :ok | {:error, Refusal.t()}
   def constants_fit(program) do
     Refusal.refute(
       program,

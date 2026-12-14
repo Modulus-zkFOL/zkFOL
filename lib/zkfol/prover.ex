@@ -33,16 +33,25 @@ defmodule Zkfol.Prover do
     field(:proof_bytes, non_neg_integer())
     field(:backend, String.t())
     field(:claims, [{String.t(), non_neg_integer()}])
+    # The proof itself. `proof_bytes` is its length, kept because every measurement
+    # reads it and none of them wants the bytes.
+    field(:proof, binary())
   end
 
   @spec start_link(term()) :: GenServer.on_start()
   def start_link(_opts), do: GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
 
-  @doc "I emit and prove `pred` on `witness`; `opts` takes `:name`, `:basedon`, `:claims`."
+  @doc """
+  I emit and prove `pred` on `witness`; `opts` takes `:name`, `:basedon`, `:claims`, `:len`.
+
+  `:len` declares the trace length the statement stands for, and a witness of another
+  length is refused. Without it the witness's own length is taken.
+  """
   @spec prove(Ast.pred(), Interpretation.t(), keyword()) ::
           {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
   def prove(pred, witness, opts \\ []) do
-    with {:ok, uair} <- Uair.emit(pred, witness, Keyword.get(opts, :claims, [])) do
+    with {:ok, uair} <-
+           Uair.emit(pred, witness, Keyword.get(opts, :claims, []), Keyword.get(opts, :len)) do
       prove_uair(uair, opts)
     end
   end
@@ -62,6 +71,17 @@ defmodule Zkfol.Prover do
       EventBroker.unsubscribe_me(filter)
       drained(id)
     end
+  end
+
+  # The NIF hands the proof back as a list of bytes, because that is what rustler
+  # makes of a `Vec<u8>`, and every consumer wants a binary. Converted here, once,
+  # rather than at each of them.
+  @spec reported(map(), [{String.t(), non_neg_integer()}]) :: Report.t()
+  defp reported(report, claims) do
+    report
+    |> Map.put(:claims, claims)
+    |> Map.update!(:proof, &:erlang.list_to_binary/1)
+    |> then(&struct!(Report, &1))
   end
 
   # Only this intent's verdict, so one lingering from an abandoned wait is never heard here.
@@ -100,9 +120,13 @@ defmodule Zkfol.Prover do
 
   @impl true
   def handle_call({:run, uair, intent, opts}, _from, inflight) do
-    case ZincPlus.request(uair, opts) do
-      {:ok, req} -> {:reply, :ok, Map.put(inflight, req, {intent, uair.claims})}
-      {:error, _reason} = error -> {:reply, error, inflight}
+    with {:ok, claims} <- Uair.claimed(uair),
+         {:ok, req} <- ZincPlus.request(uair, opts) do
+      {:reply, :ok, Map.put(inflight, req, {intent, claims})}
+    else
+      {:error, reason} = error ->
+        Log.push({:prove_failed, reason}, intent)
+        {:reply, error, inflight}
     end
   end
 
@@ -115,7 +139,7 @@ defmodule Zkfol.Prover do
       {{intent, claims}, inflight} ->
         case result do
           {:ok, report} ->
-            Log.push({:proved, struct!(Report, Map.put(report, :claims, claims))}, intent)
+            Log.push({:proved, reported(report, claims)}, intent)
 
           {:error, reason} ->
             Log.push({:prove_failed, Refusal.from_backend(reason)}, intent)

@@ -57,13 +57,8 @@ defmodule Zkfol.Face do
     }
   end
 
-  @doc "I am the statement as diffable text, pretty, bounded, the witness elided."
+  @doc "I am the statement as diffable text, pretty, bounded."
   @spec text(Statement.t()) :: String.t()
-  def text(statement = %Statement{stage: solved = %Solved{}}) do
-    elided = %{solved | lay: :"…elided…"}
-    inspected(%{statement | stage: elided})
-  end
-
   def text(statement = %Statement{}), do: inspected(statement)
 
   @doc "I am the derivation shaped for its view: one row per fact, what it consumed, its fan-in."
@@ -93,7 +88,7 @@ defmodule Zkfol.Face do
   defp fact_row({name, tuple}), do: [name | tuple]
 
   @doc "I am the judgement as a table: a row per branch, a column per witness column."
-  @judgement_keys ~w(labels evals terms trees sources rows regions arrows aims witness)a
+  @judgement_keys ~w(holds labels evals terms trees sources rows regions arrows aims witness)a
 
   @spec judgement(Statement.t()) :: %{atom() => term()}
   def judgement(statement = %Statement{stage: %Solved{lay: lay}}) do
@@ -106,6 +101,7 @@ defmodule Zkfol.Face do
     conjuncts = Enum.map(branches, &conjuncts_of/1)
 
     Map.merge(lay(lay), %{
+      holds: for(x <- 1..len, do: Semantics.holds?(Statement.pred(statement), witness, x)),
       labels: labels(statement, length(branches)),
       evals: for(b <- branches, do: for(x <- 1..len, do: Semantics.eval(b, witness, x))),
       terms: for(goals <- conjuncts, do: Enum.map(goals, &phi_text/1)),
@@ -219,7 +215,7 @@ defmodule Zkfol.Face do
       degree: uair.degree,
       shifts: Enum.map(uair.shifts, &Tuple.to_list/1),
       reads: reads,
-      kinds: kinds(uair.rows, reads, uair.shifts, uair.word_lookups),
+      kinds: kinds(uair.rows, reads, uair.shifts, uair.limbs),
       origins: Enum.map(uair.rows, &origin_text/1)
     }
   end
@@ -233,30 +229,22 @@ defmodule Zkfol.Face do
   defp origin_text(:ones), do: "ones"
   defp origin_text(row), do: "C#{row}"
 
-  @doc "I am the act's story for its pipeline view, off the receipt it left."
-  @spec act(Log.t(), Log.Ran.t()) :: %{atom() => term()}
-  def act(snap, ran), do: Log.Ran.story(snap, ran)
-
-  @doc "I am the same story from the define's id alone, needing no receipt in hand."
-  @spec act_at(Log.t(), pos_integer()) :: %{atom() => term()}
-  def act_at(snap, defined), do: Log.Ran.story(snap, defined)
-
   @doc "I am the AL program the act ran, on the run's own branch; nil where none is alive."
-  @spec program(Log.t(), Log.Ran.t() | pos_integer()) :: AL.Object.t() | nil
-  def program(snap, %Log.Ran{defined: defined}), do: program(snap, defined)
+  @spec program(Log.t(), Log.Run.t() | pos_integer()) :: AL.Object.t() | nil
+  def program(snap, %Log.Run{defined: defined}), do: program(snap, defined)
 
   def program(snap, defined) do
     Enum.find_value(Log.thread(snap, defined), fn
-      %Log.Event{body: {:al_solved, %{branch: branch}}} -> alive(branch)
+      %Log.Event{body: {:al_solved, %{program: program}}} -> alive(program)
       %Log.Event{} -> nil
     end)
   end
 
-  @spec alive(atom()) :: AL.Object.t() | nil
-  defp alive(:main), do: Zkfol.Al.program(:main)
+  @spec alive(AL.Object.t()) :: AL.Object.t() | nil
+  defp alive(program = %AL.Object{branch: :main}), do: program
 
-  defp alive(branch) do
-    if Enum.any?(AL.Branch.list(), &(&1.id == branch)), do: Zkfol.Al.program(branch)
+  defp alive(program = %AL.Object{branch: branch}) do
+    if Enum.any?(AL.Branch.list(), &(&1.id == branch)), do: program
   end
 
   @doc "I am the route as structure: each pass, its options, its callbacks, its first sentence."
@@ -284,23 +272,10 @@ defmodule Zkfol.Face do
     }
   end
 
-  @doc "I am a pass described by its record: every journaled run whose route carried it."
-  @spec pass(Log.t(), module()) :: %{atom() => term()}
-  def pass(snap, module) do
-    Code.ensure_loaded(module)
-
-    implements =
-      Zkfol.Pipeline in List.flatten(
-        Keyword.get_values(module.module_info(:attributes), :behaviour)
-      )
-
-    %{implements: implements, acts: Log.Ran.acts(snap, module)}
-  end
-
   @doc "I re-emit the act's final stage as its UAIR, or the refusal's prose."
-  @spec emitted(Log.Ran.t()) :: Uair.t() | {:refused, String.t()}
+  @spec emitted(Log.Run.t()) :: Uair.t() | {:refused, String.t()}
   def emitted(ran) do
-    final = Log.Ran.final_stage(ran)
+    final = Log.Run.final_stage(ran)
 
     case Uair.emit(Statement.pred(final), Statement.witness(final), Statement.claims(final)) do
       {:ok, uair} -> uair
@@ -342,6 +317,27 @@ defmodule Zkfol.Face do
   # A nested list is a wall: every argument reads at a glance or is cut.
   @spec cut(String.t()) :: String.t()
   defp cut(text), do: if(byte_size(text) > 12, do: String.slice(text, 0, 11) <> "…", else: text)
+
+  defview lowering_view(statement = %Statement{}, builder) do
+    case Statement.lowering(statement) do
+      nil -> builder.empty()
+      clauses -> clause_list(clauses, "Lowering", builder)
+    end
+  end
+
+  @spec clause_list([Zkfol.Phi.Clause.t()], String.t(), module()) :: ColumnedList.t()
+  defp clause_list(clauses, title, builder) do
+    builder.columned_list()
+    |> ColumnedList.title(title)
+    |> ColumnedList.priority(1)
+    |> ColumnedList.items(clauses)
+    |> ColumnedList.column("Member", &to_string(&1.member))
+    |> ColumnedList.column("Clause", &clause_text(&1.member, &1.head, &1.body))
+    |> ColumnedList.column(
+      "Result",
+      &if(&1.compiled == :dead, do: "impossible", else: "compiled")
+    )
+  end
 
   defview regions_view(alloc = %Zkfol.Alloc{}, builder) do
     builder.columned_list()
@@ -444,12 +440,12 @@ defmodule Zkfol.Face do
   defp mode_feed(_plain), do: []
 
   @spec kinds([pos_integer() | :x | :ones], [map()], [tuple()], [tuple()]) :: [atom()]
-  defp kinds(rows, reads, shifts, word_lookups) do
+  defp kinds(rows, reads, shifts, limbs) do
     bit = reads |> Enum.flat_map(& &1.bit_rows) |> MapSet.new()
     result = MapSet.new(reads, & &1.result_row)
     pointer = MapSet.new(reads, & &1.row)
     scheduled = MapSet.new(shifts, &elem(&1, 0))
-    ranged = MapSet.new(word_lookups, &elem(&1, 0))
+    ranged = MapSet.new(limbs, &elem(&1, 0))
     index = Enum.find_index(rows, &(&1 == :x))
 
     for i <- 0..(length(rows) - 1) do
@@ -457,9 +453,9 @@ defmodule Zkfol.Face do
         i in bit -> :bit
         i in result -> :result
         i in pointer -> :pointer
+        i in ranged -> :ranged
         i in scheduled -> :scheduled
         i == index -> :index
-        i in ranged -> :ranged
         true -> :plain
       end
     end
@@ -496,7 +492,8 @@ defmodule Zkfol.Face do
 
   @spec said(Ast.pred() | Ast.term_t()) :: String.t()
   defp said(node)
-       when is_tuple(node) and elem(node, 0) in [:eq, :conj, :disj, :natural, :permutes],
+       when is_tuple(node) and
+              elem(node, 0) in [:eq, :conj, :disj, :natural, :permutes, :distinct, :permuted],
        do: phi_text(node)
 
   defp said(node), do: term_text(node)
@@ -527,13 +524,14 @@ defmodule Zkfol.Face do
   end
 
   @spec clause_text(atom(), [term()], [term()]) :: String.t()
-  defp clause_text(name, head, []), do: call_text(name, head)
+  def clause_text(name, head, []), do: call_text(name, head)
 
-  defp clause_text(name, head, body),
+  def clause_text(name, head, body),
     do: call_text(name, head) <> " do " <> Enum.map_join(body, "; ", &goal_text/1) <> " end"
 
-  @spec call_text(atom(), [term()]) :: String.t()
-  defp call_text(name, args), do: "#{name}(#{Enum.map_join(args, ", ", &surface_text/1)})"
+  @spec call_text(Zkfol.Lang.Term.name(), [term()]) :: String.t()
+  defp call_text(name, args),
+    do: "#{Zkfol.Lang.Rel.name(name)}(#{Enum.map_join(args, ", ", &surface_text/1)})"
 
   @spec goal_text(term()) :: String.t()
   defp goal_text({:call, {:var, name}, args}), do: call_text(name, args)
@@ -541,11 +539,11 @@ defmodule Zkfol.Face do
   defp goal_text({:eq, t, u}), do: surface_text(t) <> " = " <> surface_text(u)
 
   @spec surface_text(term()) :: String.t()
-  defp surface_text(term), do: poly_text(term, &surface_leaf/1)
+  def surface_text(term), do: poly_text(term, &surface_leaf/1)
 
   @spec surface_leaf(term()) :: String.t()
   defp surface_leaf({:var, name}), do: to_string(name)
-  defp surface_leaf({:papply, name, []}), do: to_string(name)
+  defp surface_leaf({:papply, name, []}), do: call_text(name, [])
   defp surface_leaf({:papply, name, args}), do: call_text(name, args)
   defp surface_leaf({:reify, goal}), do: "reify(" <> goal_text(goal) <> ")"
   defp surface_leaf(_pinned), do: "^"
@@ -555,16 +553,25 @@ defmodule Zkfol.Face do
   defp conjuncts_of(pred), do: [pred]
 
   @spec phi_text(Ast.pred()) :: String.t()
-  defp phi_text({:eq, t, u}), do: term_text(t) <> " = " <> term_text(u)
-  defp phi_text({:natural, t}), do: "natural(" <> term_text(t) <> ")"
-  defp phi_text({:conj, goals}), do: Enum.map_join(goals, " and ", &phi_text/1)
-  defp phi_text({:disj, goals}), do: Enum.map_join(goals, " or ", &phi_text/1)
+  def phi_text({:eq, t, u}), do: term_text(t) <> " = " <> term_text(u)
+  def phi_text({:natural, t}), do: "natural(" <> term_text(t) <> ")"
+  def phi_text({:conj, goals}), do: Enum.map_join(goals, " and ", &phi_text/1)
+  def phi_text({:disj, goals}), do: Enum.map_join(goals, " or ", &phi_text/1)
 
-  defp phi_text({:permutes, cells, values}),
+  def phi_text({:permutes, cells, values}),
     do:
       "permutes(" <>
         Enum.map_join(cells, ", ", &term_text/1) <>
         " : #{List.first(values)}..#{List.last(values)})"
+
+  def phi_text({:distinct, cells}),
+    do: "distinct(" <> Enum.map_join(cells, ", ", &term_text/1) <> ")"
+
+  def phi_text({:permuted, cells, copy}),
+    do:
+      "permuted(" <>
+        Enum.map_join(cells, ", ", &term_text/1) <>
+        " ~ " <> Enum.map_join(copy, ", ", &term_text/1) <> ")"
 
   @spec term_text(Ast.term_t()) :: String.t()
   defp term_text(term), do: poly_text(term, &ast_leaf/1)
@@ -630,5 +637,5 @@ defmodule Zkfol.Face do
   end
 
   @spec inspected(term()) :: String.t()
-  defp inspected(term), do: inspect(term, pretty: true, limit: 100, printable_limit: 2048)
+  def inspected(term), do: inspect(term, pretty: true, limit: 100, printable_limit: 2048)
 end

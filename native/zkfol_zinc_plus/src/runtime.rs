@@ -1,13 +1,14 @@
 //! The interpreted UAIR: signature and constraint fed from Elixir terms.
 //!
 //! zinc-plus's Uair trait is static (no self), so the spec lives in a
-//! module global whose only writer is the prover thread: one statement
-//! owns it from dequeue until its verdict.
+//! module global whose only writer is the prover thread, or
+//! `zkfol_verify`: one statement owns it from dequeue until its verdict.
 
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
 use zinc_poly::{mle::DenseMultilinearExtension, univariate::dense::DensePolynomial};
 use zinc_uair::{
     ideal::DegreeOneIdeal, ConstraintBuilder, LookupColumnSpec, LookupTableType, PointTie,
@@ -20,7 +21,7 @@ use crate::config::D;
 /// of its claims holds, and the cells of each claim as `(slot, row)`, the
 /// slot indexing `columns`. Every column of the group declares the same
 /// table, which is how the backend knows they are one group.
-#[derive(Clone, Debug, rustler::NifStruct)]
+#[derive(Clone, Debug, rustler::NifStruct, Serialize, Deserialize)]
 #[module = "Zkfol.ZincPlus.Selected"]
 pub struct Selected {
     pub columns: Vec<usize>,
@@ -28,16 +29,25 @@ pub struct Selected {
     pub selections: Vec<Vec<(u32, u32)>>,
 }
 
+/// One Permuted lookup group: the int columns it spans and its pairs of
+/// selections, each a `(slot, row)` list; each pair holds one multiset.
+#[derive(Clone, Debug, rustler::NifStruct, Serialize, Deserialize)]
+#[module = "Zkfol.ZincPlus.Permuted"]
+pub struct Permuted {
+    pub columns: Vec<usize>,
+    pub pairs: Vec<(Vec<(u32, u32)>, Vec<(u32, u32)>)>,
+}
+
 /// What a tied cell is fixed to: an int column the cell's private value
 /// fills at every row.
-#[derive(Clone, Debug, rustler::NifTaggedEnum)]
+#[derive(Clone, Debug, rustler::NifTaggedEnum, Serialize, Deserialize)]
 pub enum TieTarget {
     Broadcast(usize),
 }
 
 /// One cell the statement fixes: its int column, its cube row, and what
 /// fixes it. Nothing of a tie is committed and no lookup discharges it.
-#[derive(Clone, Debug, rustler::NifStruct)]
+#[derive(Clone, Debug, rustler::NifStruct, Serialize, Deserialize)]
 #[module = "Zkfol.ZincPlus.Tie"]
 pub struct Tie {
     pub column: usize,
@@ -46,7 +56,7 @@ pub struct Tie {
 }
 
 /// One postfix op of the constraint program.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rustler::NifTaggedEnum, Serialize, Deserialize)]
 pub enum Op {
     Up(usize),
     Down(usize),
@@ -55,19 +65,21 @@ pub enum Op {
     Mul,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Spec {
     pub num_cols: usize,
     pub num_public: usize,
     pub shifts: Vec<(usize, usize)>,
     pub program: Vec<Op>,
-    /// Word lookups: (int column, table width, chunk width). A cell of an
-    /// int column is the number the table is indexed by, so this is the
-    /// range check: the column proves only if every cell is under 2^width.
-    pub word_lookups: Vec<(usize, usize, usize)>,
+    /// Word lookups: (int column, table width). A cell of an int column is
+    /// the number the table is indexed by, so this is the range check: the
+    /// column proves only if every cell is under 2^width.
+    pub word_lookups: Vec<(usize, usize)>,
     /// The Selected groups, one a table: each names its own cells, so it
     /// says nothing about the rows no selection reaches.
     pub selected: Vec<Selected>,
+    /// The Permuted groups, one a table, each naming its pairs of cells.
+    pub permuted: Vec<Permuted>,
     /// The cells the statement fixes. A named position is public
     /// structure, so the verifier evaluates each indicator itself and the
     /// proof carries nothing for one.
@@ -78,6 +90,20 @@ pub struct Spec {
 }
 
 pub static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
+
+/// Held by whoever writes [`SPEC`], for as long as the run that reads it lasts.
+///
+/// The spec is one global and a run reads it many times, so a writer owns the
+/// process until its run is done. That was free while the prover thread was the
+/// only writer. `statement::verify` is the second, and a host calls it from
+/// whatever thread it pleases: two verifications in flight at once would each
+/// write the spec and then read the other's, and the verdict would be about a
+/// statement nobody submitted. On a consensus path that is two nodes disagreeing
+/// about one block by thread timing.
+///
+/// Distinct from `SPEC`'s own lock, which every read of the spec takes and which
+/// therefore cannot also be the thing held across a run.
+pub static WRITING: Mutex<()> = Mutex::new(());
 
 fn spec() -> Spec {
     SPEC.lock()
@@ -130,12 +156,9 @@ where
         let lookups = spec
             .word_lookups
             .iter()
-            .map(|&(col, width, chunk)| LookupColumnSpec {
+            .map(|&(col, width)| LookupColumnSpec {
                 column_index: col,
-                table_type: LookupTableType::Word {
-                    width,
-                    chunk_width: Some(chunk),
-                },
+                table_type: LookupTableType::Word { width, chunk_width: None },
             })
             .chain(spec.selected.iter().flat_map(|group| {
                 group.columns.iter().map(|&col| LookupColumnSpec {
@@ -144,6 +167,12 @@ where
                         values: group.values.clone(),
                         selections: group.selections.clone(),
                     },
+                })
+            }))
+            .chain(spec.permuted.iter().flat_map(|group| {
+                group.columns.iter().map(|&col| LookupColumnSpec {
+                    column_index: col,
+                    table_type: LookupTableType::Permuted { pairs: group.pairs.clone() },
                 })
             }))
             .collect();

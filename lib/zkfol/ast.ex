@@ -7,23 +7,21 @@ defmodule Zkfol.Ast do
       e   ::= q | e + e | e * e | len(C) | X | C_i(X) | C_i(mX + a) | C_i(C_j(X))
   """
 
-  @typedoc "A polynomial over some leaf: what `add/2` and `mul/2` build, whatever the leaf is."
   @type poly(leaf) ::
           leaf
           | integer()
           | {:add, poly(leaf), poly(leaf)}
           | {:mul, poly(leaf), poly(leaf)}
 
-  @typedoc "A row reference: a bare row post-link, or {symbol, which} before Alloc numbers it."
-  @type row_ref :: pos_integer() | {atom(), term()}
+  @type row_ref :: pos_integer() | atom() | {atom(), term()}
 
-  @typedoc "What an address counts from: my own column, or the one a row holds."
+  @typedoc "The current column or where the row is"
   @type address_base :: :x | {:cell, row_ref()}
 
-  @typedoc "Where a read lands: the column `mul * base + add`."
+  @typedoc "the column `mul * base + add`."
   @type address :: {:at, address_base(), integer(), integer()}
 
-  @typedoc "The leaves Figure 2's polynomials stand on."
+  @typedoc "The leaves Figure 2's polynomials"
   @type ep_leaf ::
           :x
           | :len
@@ -37,26 +35,30 @@ defmodule Zkfol.Ast do
   @typedoc "Figure 1's terms: `t:ep/0` plus reify, closed under + and ×."
   @type term_t :: poly(ep_leaf() | {:reify, pred()})
 
-  @type pred ::
-          {:eq, term_t(), term_t()}
-          | {:conj, [pred()]}
-          | {:disj, [pred()]}
-          | {:natural, term_t()}
-          | {:permutes, [term_t()], [integer()]}
+  @type pred(t) ::
+          {:eq, t, t}
+          | {:conj, [pred(t)]}
+          | {:disj, [pred(t)]}
+          | {:natural, t}
+          | {:permutes, [t], [integer()]}
+          | {:distinct, [t]}
+          | {:permuted, [t], [t]}
 
-  @doc "I am the index variable X: the current column."
+  @type pred :: pred(term_t())
+
+  @doc "I the current column."
   @spec x() :: term_t()
   def x, do: :x
 
-  @doc "I am len(C): the number of columns."
+  @doc "The number of columns"
   @spec len() :: term_t()
   def len, do: :len
 
-  @doc "I am C_i(X): row `i` at the current column, the row named or already linked."
+  @doc "Row `i` at the current column"
   @spec cell(row_ref()) :: term_t()
   def cell(i), do: {:cell, i}
 
-  @doc "I am C_i(C_j(X)): row `i` at the column stored in row `j` of the current column."
+  @doc "Row `i` at the column stored in row `j` of the current column."
   @spec cell(row_ref(), row_ref()) :: term_t()
   def cell(i, j), do: {:cell, i, j}
 
@@ -64,28 +66,27 @@ defmodule Zkfol.Ast do
   @spec address(address_base(), integer(), integer()) :: address()
   def address(base, mul, add), do: {:at, base, mul, add}
 
-  @doc "I am C_i(m·b + a): row `i` at the column the affine term names, `read/1`'s inverse."
+  @doc "Row `i` at the column the affine term names, `read/1`'s inverse."
   @spec at(row_ref(), address_base(), integer(), integer()) :: term_t()
   def at(i, :x, 1, 0), do: cell(i)
   def at(i, {:cell, j}, 1, 0), do: cell(i, j)
   def at(i, base, mul, add), do: {:cell, i, address(base, mul, add)}
 
-  @typedoc "A read decoded: the row, and the address its column is."
+  @typedoc "The row, and the address its column is."
   @type read :: {row_ref(), address()}
 
-  @doc "I decode a read, whichever of the three spellings wrote it; nothing else is a read."
   @spec read(term_t()) :: read() | nil
   def read({:cell, i}), do: {i, {:at, :x, 1, 0}}
   def read({:cell, i, {:at, base, mul, add}}), do: {i, {:at, base, mul, add}}
   def read({:cell, i, j}), do: {i, {:at, {:cell, j}, 1, 0}}
   def read(_node), do: nil
 
-  @doc "I am the column an address names, as a term: `m·b + a` over the base."
+  @doc "I am the column an address names: `m·b + a`."
   @spec naming(address()) :: ep()
   def naming({:at, :x, mul, add}), do: add(mul(x(), mul), add)
   def naming({:at, {:cell, j}, mul, add}), do: add(mul(cell(j), mul), add)
 
-  @doc "I am the column an address names, given what its base holds: `m·b + a`."
+  @doc "I am the column an address names: `m·b + a`."
   @spec column(address(), integer()) :: integer()
   def column({:at, _base, mul, add}, base), do: mul * base + add
 
@@ -98,6 +99,10 @@ defmodule Zkfol.Ast do
   def add(q, t) when is_integer(q), do: {:add, t, q}
   def add(t, u), do: {:add, t, u}
 
+  @doc "I am t - u: `add/2` of the negation."
+  @spec sub(poly(l), poly(l)) :: poly(l) when l: var
+  def sub(t, u), do: add(t, mul(u, -1))
+
   @doc "I am t * u, born canonical: constants fold and ride right, zero and one vanish."
   @spec mul(poly(l), poly(l)) :: poly(l) when l: var
   def mul(q, r) when is_integer(q) and is_integer(r), do: q * r
@@ -108,12 +113,8 @@ defmodule Zkfol.Ast do
   def mul(q, t) when is_integer(q), do: {:mul, t, q}
   def mul(t, u), do: {:mul, t, u}
 
-  @doc "I am reify(phi): the truth value of `phi` as a term."
-  @spec reify(pred()) :: term_t()
-  def reify(phi), do: {:reify, phi}
-
   @doc "I am t = u, born canonical: a constant rides right, as in a sum."
-  @spec eq(term_t(), term_t()) :: pred()
+  @spec eq(t, t) :: pred(t) when t: var
   def eq(q, u) when is_integer(q) and not is_integer(u), do: {:eq, u, q}
   def eq(t, u), do: {:eq, t, u}
 
@@ -138,19 +139,31 @@ defmodule Zkfol.Ast do
 
   def nth(_index, cells, _value), do: throw({:refused, {:unliftable_term, %{term: cells}}})
 
-  @doc "I am distinct(cells): the cells hold 1..n exactly, `permutes/2` over them."
+  @doc "I am distinct(cells): the cells hold pairwise different values, no polynomial."
   @spec distinct([term_t()]) :: pred()
   def distinct(cells) when not is_list(cells),
     do: throw({:refused, {:unliftable_term, %{term: cells}}})
 
-  def distinct(cells), do: permutes(cells, Enum.to_list(1..length(cells)//1))
+  def distinct(cells), do: {:distinct, cells}
+
+  @doc "I am permutation(n, cells): the cells hold 1..n exactly, `permutes/2` over them."
+  @spec permutation(term_t(), [term_t()]) :: pred()
+  def permutation(n, cells) when is_integer(n) and is_list(cells) do
+    if n == length(cells), do: permutes(cells, Enum.to_list(1..n//1)), else: eq(0, 1)
+  end
+
+  def permutation(_n, cells), do: throw({:refused, {:unliftable_term, %{term: cells}}})
+
+  @doc "I am permuted(cells, copy): the two hold one multiset, whatever it is."
+  @spec permuted([term_t()], [term_t()]) :: pred()
+  def permuted(cells, copy), do: {:permuted, cells, copy}
 
   @doc "I am natural(t): a naturality obligation, discharged by lookup, never a polynomial."
-  @spec natural(term_t()) :: pred()
+  @spec natural(t) :: pred(t) when t: var
   def natural(t), do: {:natural, t}
 
   @doc "I am permutes(cells, values): the cells hold `values` as a multiset, no polynomial."
-  @spec permutes([term_t()], [integer()]) :: pred()
+  @spec permutes([t], [integer()]) :: pred(t) when t: var
   def permutes(cells, values), do: {:permutes, cells, values}
 
   @doc """
@@ -161,7 +174,7 @@ defmodule Zkfol.Ast do
   def arithmetize(pred) do
     postwalk(pred, fn
       {:eq, t, u} ->
-        difference = add(t, mul(u, -1))
+        difference = sub(t, u)
         mul(difference, difference)
 
       # A conjunction wholly discharged by obligations arithmetizes to zero.
@@ -195,7 +208,7 @@ defmodule Zkfol.Ast do
   true, falsity where a constant decides it false, `pred` itself where
   nothing is decided.
   """
-  @spec folded(pred()) :: [pred()]
+  @spec folded(pred(t)) :: [pred(t)] when t: var
   def folded({:natural, q}) when is_integer(q), do: if(q >= 0, do: [], else: [eq(0, 1)])
 
   def folded({:eq, a, b}) when is_integer(a) and is_integer(b),
@@ -223,6 +236,11 @@ defmodule Zkfol.Ast do
   defp map_children({:permutes, cells, values}, fun),
     do: {:permutes, Enum.map(cells, fun), values}
 
+  defp map_children({:distinct, cells}, fun), do: {:distinct, Enum.map(cells, fun)}
+
+  defp map_children({:permuted, cells, copy}, fun),
+    do: {:permuted, Enum.map(cells, fun), Enum.map(copy, fun)}
+
   defp map_children({:conj, preds}, fun), do: {:conj, Enum.map(preds, fun)}
   defp map_children({:disj, preds}, fun), do: {:disj, Enum.map(preds, fun)}
   defp map_children(leaf, _fun), do: leaf
@@ -237,6 +255,8 @@ defmodule Zkfol.Ast do
   def children({:reify, phi}), do: [phi]
   def children({:natural, t}), do: [t]
   def children({:permutes, cells, _values}), do: cells
+  def children({:distinct, cells}), do: cells
+  def children({:permuted, cells, copy}), do: cells ++ copy
   def children({tag, preds}) when tag in [:conj, :disj], do: preds
   def children(_leaf), do: []
 

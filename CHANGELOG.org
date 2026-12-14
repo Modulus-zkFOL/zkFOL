@@ -1,3 +1,58 @@
+* V0.7.0
+** Features
+- Explicit array dimensions with ~array(dimensions, value)~; shared
+  traversals and transposed views reuse the same array storage.
+- Passed relations support captured arguments and callbacks bound after
+  their use.
+- Lists are no longer optimized in favor of a simpler compiler with arrays.
+** Breaking changes
+- Anonymous relations use ~rel do ... end~ instead of ~rel :name do ... end~.
+- Pass relations as constructor calls: ~each(xs, natural())~, not
+  ~each(xs, natural)~. Imports and aliases follow Elixir's rules;
+  ~use Zkfol~ brings in the standard relations.
+- Call a locally bound relation with ~f.(x, y)~. A relation passed as
+  a head parameter still supports ~f(x, y)~.
+- Explicit ~gt~, ~gte~, ~lt~, ~lte~ and ~neq~ calls take two arguments;
+  ~mod(e, m, r)~ takes three. Slack and quotient variables are now local.
+- Custom ~@al~ definitions use AL text, e.g. ~@al ">= X 0"~,
+  instead of quoted Elixir expressions.
+  + This comes with the new AL syntax
+** Dependencies
+- AL 0.6.1.
+
+* V0.6.1
+This release is mostly a bug fix release. We do offer 2 concrete
+features. Namely proof exporting and some string literals.
+
+** Features
+- String literals in relations are lists of codepoints.
+- ~export: prefix~ writes the statement and proof for a separate
+  process to check with ~zkfol_verify~.
+** Changes
+- The values shown in proof results now come from the public columns
+  verified by Zinc+.
+- Backward reads cannot address padding.
+- Bounded rows use 8-bit limbs with unchunked Word lookups.
+- Verifier checks arithmetic overflow
+- Backend reports the version from ~Cargo.lock~
+- README hand written and massively improved.
+** Dependencies
+- Zinc+ ~55bf115~, carrying the verifier soundness fixes
+
+* V0.6.0
+** Features
+- ~permutation/2~ primitive is introduced that notes a permutation of
+  a row between 1 and the given number
+- Each sname gets their own mnesia store
+- ~Examples.EBench~ now gives a proper benchmarking data
+** Changes
+- README was changed to org and is now written with the user in mind
+- ~Zkfol.Log.Run~ replaces ~Ran~; ~Log.report/1~ on a run gives its proof report
+** Dependencies
+- AL 0.3.0; if you already have the repo loaded, remove your local
+  mnesia files.
+- ~gt_bridge~ 0.20.1, Zinc+ ~66776a3~
+
 * V0.5.0
 ** Features
 - Shared matrix views and dynamic conses, with a reusable predicate per shape

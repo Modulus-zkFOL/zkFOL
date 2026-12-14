@@ -354,8 +354,9 @@ mod tests {
     /// below took the test binary down before the check `[E]`.
     #[test]
     fn a_header_that_declares_cells_it_does_not_carry_reserves_nothing() {
-        // The sections between the header and the cells, at this version.
-        const SECTIONS: usize = 6;
+        // The sections between the header and the cells, at this version: version 1's
+        // six and the permuted groups.
+        const SECTIONS: usize = 7;
         let statement = |num_vars: u32, num_public: u32, cells: usize| {
             let mut bytes = [MAGIC.as_slice(), &[VERSION]].concat();
             for n in [num_vars, num_public, num_public] {

@@ -259,9 +259,9 @@ cargo release, `zinc-plus-66776a3`, gzip 1.12 and xz 5.4.5.
 | `fibonacci(1000)` registers mod | 10 | 8 | 1024 | 148501 | 79640 | 1.86x | 77688 | 1.91x | **over** |
 | `fibonacci(2000)` registers mod | 11 | 8 | 2048 | 176410 | 95055 | 1.86x | 91308 | 1.93x | **over** |
 
-One gap in the coverage: the dump writes i64 cells only, so the undoubled
-`fibonacci(10000)`, whose cells need the 768 bit width, is absent. Every row
-above is a statement that proves at i64.
+One gap in the coverage: the dump writes i64 cells only, so the exact doubled
+`fibonacci(10000)`, whose cells need the 7040 bit width (F(10000) has 6,942
+bits), is absent. Every row above is a statement that proves at i64.
 
 Three things fall out of it.
 

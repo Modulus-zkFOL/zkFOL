@@ -172,8 +172,39 @@ defmodule Examples.EUair do
 
     assert {:error, {:prover_failed, _}} = Prover.prove_uair(%{long | columns: forged})
 
-    assert {:ok, %Prover.Report{}, _id} =
+    # The slack's own equation is stated a row back as well, so even without its limbs'
+    # lookups the slack cannot leave its pointer at that row.
+    assert {:error, {:verifier_rejected, _}} =
              Prover.prove_uair(%{long | columns: forged, limbs: [hd(long.limbs)]})
+
+    # The bits are spelled a row back too. Setting the exempt row's top bit keeps every bit
+    # Boolean but names another cube row, and a result moved to what that row holds keeps the
+    # read itself whole, so only the spelling refuses it, at the row before, where the program
+    # still applies.
+    [%{value_row: value, bit_rows: bits, result_row: result}] = long.mode.reads
+    top = List.last(bits)
+    exempt = fn column -> long.columns |> Enum.at(column) |> List.last() end
+    assert exempt.(top) == 0
+
+    address =
+      bits
+      |> Enum.with_index()
+      |> Enum.map(fn {b, nu} -> if(b == top, do: 1, else: exempt.(b)) * 2 ** nu end)
+      |> Enum.sum()
+
+    held = long.columns |> Enum.at(value) |> Enum.at(address)
+
+    misspelled =
+      long.columns
+      |> List.update_at(top, &List.replace_at(&1, -1, 1))
+      |> List.update_at(result, &List.replace_at(&1, -1, held))
+
+    refute Uair.holds?(%{long | columns: misspelled})
+
+    assert {:error, {:verifier_rejected, %{said: said}}} =
+             Prover.prove_uair(%{long | columns: misspelled})
+
+    assert said =~ "AssertZero"
 
     long
   end

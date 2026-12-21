@@ -85,14 +85,14 @@ defmodule Zkfol.Uair.Composed do
     %__MODULE__{reads: reads}
   end
 
-  @spec spelled([pos_integer()], Ast.term_t()) :: [Ast.pred()]
-  defp spelled(rows, source) do
-    booleanity = for b <- rows, do: Ast.eq(Ast.mul(Ast.cell(b), Ast.cell(b)), Ast.cell(b))
+  @spec spelled([Ast.term_t()], Ast.term_t()) :: [Ast.pred()]
+  defp spelled(bits, source) do
+    booleanity = for b <- bits, do: Ast.eq(Ast.mul(b, b), b)
 
     weighted =
-      rows
+      bits
       |> Enum.with_index()
-      |> Enum.map(fn {b, nu} -> Ast.mul(Ast.cell(b), 1 <<< nu) end)
+      |> Enum.map(fn {b, nu} -> Ast.mul(b, 1 <<< nu) end)
 
     booleanity ++ [Ast.eq(source, Enum.reduce(weighted, &Ast.add(&2, &1)))]
   end
@@ -121,17 +121,28 @@ defmodule Zkfol.Uair.Composed do
     )
   end
 
+  # The program skips the cube's last row, yet the backend still reads through that row's
+  # bits, so a pointer's bounds are stated a row back too, which holds them there as well.
   @spec constraints([pos_integer()], %{pos_integer() => [pos_integer()]}, %{
           row() => pos_integer()
         }) ::
           [Ast.pred()]
   defp constraints(dynamic, bits, rows) do
-    Enum.flat_map(dynamic, fn a ->
-      cube_index = Ast.add(Ast.len(), Ast.mul(Ast.cell(a), -1))
+    for a <- dynamic,
+        back <- [0, -1],
+        bound <- bounds(a, Map.fetch!(bits, a), rows[{:lower, a}], back),
+        do: bound
+  end
 
-      spelled(Map.fetch!(bits, a), cube_index) ++
-        [Ast.eq(Ast.cell(rows[{:lower, a}]), Ast.add(Ast.cell(a), -1))]
-    end)
+  # At the column `back` columns away, the bits spell the pointer's cube index and the slack
+  # sits one below the pointer.
+  @spec bounds(pos_integer(), [pos_integer()], pos_integer(), integer()) :: [Ast.pred()]
+  defp bounds(a, bit_rows, lower, back) do
+    at = &Ast.at(&1, :x, 1, back)
+    cube_index = Ast.add(Ast.len(), Ast.mul(at.(a), -1))
+
+    spelled(Enum.map(bit_rows, at), cube_index) ++
+      [Ast.eq(at.(lower), Ast.add(at.(a), -1))]
   end
 
   # Pointer bounds hold for every alternative, so conjoin them once.

@@ -20,6 +20,10 @@
 - A comparison past those bits is refused by name before anything is
   proved, and for Zinc+ only in a clause that the spend takes. Over a field
   every product still has to fit it.
+- ~Zkfol.Uair.emit/5~ holds a natural of any read to the trace and refuses
+  one inside a ~reify~. A natural read through a pointer needs the pointer in
+  the trace at every step, as an equation does. Only a predicate written by
+  hand has either.
 ** Breaking changes
 - A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
   statement bytes, and so has one that reads a row at a computed position. A

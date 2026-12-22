@@ -177,6 +177,7 @@ defmodule Zkfol.Uair do
     with :ok <- stands(witness, declared),
          :ok <- claimed(claims, witness),
          :ok <- models(pred, witness),
+         :ok <- unreified(pred),
          pred = at_branches(pred, &guard(&1, len)),
          # The fill moves cells, so it stands before every row that follows from them.
          {:ok, tables} <- pred |> obligations() |> tables(len),
@@ -198,7 +199,9 @@ defmodule Zkfol.Uair do
          {pred, witness, limbs} = limbed(pred, witness, bounded, shape),
          {polys, choices} = polynomials(pred, len, shape),
          unread =
-           named ++ Enum.map(lowering.reads, & &1.value_row) ++ Enum.map(ties, &elem(&1, 0)),
+           named ++
+             Enum.flat_map(lowering.reads, &[&1.value_row, &1.result_row]) ++
+             Enum.flat_map(ties, fn {i, _c, row} -> [i, row] end),
          rows = layout(polys, laid_public, unread),
          columns = columns(witness, rows),
          {selectors, laid} =
@@ -319,9 +322,12 @@ defmodule Zkfol.Uair do
     len = Interpretation.len(witness)
     {width, most} = limb(len, shape)
     bits = bits(pred, len)
-    # A prover over a field is handed a column whole, so there a read needs no column more.
+    pointers = pred |> stripped() |> Ast.pointer_reads()
     terms = for {:natural, t} <- obligations(pred), do: t
-    {held, terms} = Enum.split_with(terms, &(shape == :split and Ast.read(&1) != nil))
+
+    {held, terms} =
+      Enum.split_with(terms, &(shape == :split and inside?(&1, pointers, len)))
+
     {witness, rows} = rowed(witness, terms, &natural_value(&1, witness, &2))
     slacks = for t <- terms, do: {rows[t], min(bits[t], most)}
 
@@ -372,6 +378,18 @@ defmodule Zkfol.Uair do
     end
 
     Semantics.eval(pred, len, x, read) == 0
+  end
+
+  # A prover over a field is handed a column whole, and a lookup holds a row at its every column,
+  # so there a read that stays in the trace needs no column more. A pointer stays in it where the
+  # program reads through it as well.
+  @spec inside?(Ast.term_t(), [pos_integer()], pos_integer()) :: boolean()
+  defp inside?(term, pointers, len) do
+    case Ast.read(term) do
+      nil -> false
+      {_i, {:at, {:cell, j}, 1, 0}} -> j in pointers
+      read -> not match?({:aimed, _address}, kind(read, len))
+    end
   end
 
   # The bits of the most that each natural can be in any clause that states it.
@@ -603,14 +621,14 @@ defmodule Zkfol.Uair do
   # The least column a branch's own conjuncts let it hold at.
   @spec least(Ast.pred()) :: pos_integer()
   defp least(branch) do
-    branch
-    |> Ast.conjuncts()
-    |> Enum.map(fn
-      {:natural, {:add, :x, k}} -> -k
-      {:eq, :x, c} when is_integer(c) -> c
-      _other -> 1
-    end)
-    |> Enum.max()
+    floors =
+      Enum.map(Ast.conjuncts(branch), fn
+        {:natural, {:add, :x, k}} when is_integer(k) -> -k
+        {:eq, :x, c} when is_integer(c) -> c
+        _other -> 1
+      end)
+
+    Enum.max([1 | floors])
   end
 
   # Lookups and pointers range over private columns only, so a claimed row they touch
@@ -658,6 +676,16 @@ defmodule Zkfol.Uair do
   defp obligation?({tag, _t}) when tag in [:natural, :distinct], do: true
   defp obligation?({tag, _cells, _values}) when tag in [:permutes, :permuted], do: true
   defp obligation?(_pred), do: false
+
+  # A reified predicate is the number its equations come to, and no lookup says a number.
+  @spec unreified(Ast.pred()) :: :ok | {:error, Refusal.t()}
+  defp unreified(pred) do
+    reified = for {:reify, phi} <- nodes(pred), obligation <- obligations(phi), do: obligation
+
+    Refusal.refute(reified, fn _obligation -> true end, fn obligation ->
+      {:obligation_reified, %{obligation: elem(obligation, 0)}}
+    end)
+  end
 
   # Obligations are proved by lookups, not by the polynomial.
   @spec stripped(Ast.pred()) :: Ast.pred()

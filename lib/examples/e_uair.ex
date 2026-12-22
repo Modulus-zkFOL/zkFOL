@@ -771,18 +771,22 @@ defmodule Examples.EUair do
 
   @doc """
   A lookup ranges over every column, so the cells of a selection that a column does not take are
-  overwritten with the table. A natural of those cells is cut from what they hold by then.
+  overwritten with the table. A natural of those cells is cut from what they hold by then. The
+  tie beside a clause that says a selection and nothing else has its column as well.
   """
   @spec an_untaken_selection_is_filled_first() :: [Uair.t()]
   example an_untaken_selection_is_filled_first do
     [one, two, three] = Enum.map(1..3, &Ast.cell/1)
     selected = Ast.conj([Ast.eq(one, 1), {:permutes, [two, three], [1, 2]}])
     read = Ast.conj([Ast.eq(one, 2), Ast.natural(two), Ast.natural(Ast.add(two, 1))])
-    pred = Ast.disj([selected, read])
-    witness = Interpretation.new([[1, 2], [2, 5], [1, 7]])
+    tied = Ast.eq(Ast.at(1, :x, 0, 2), 9)
 
-    for {shape, prover} <- [summed: :zinc_plus, split: :plonky3] do
-      {:ok, uair} = Uair.emit(pred, witness, [], nil, shape)
+    for {pred, rows} <- [
+          {Ast.disj([selected, read]), [[1, 2], [2, 5], [1, 7]]},
+          {Ast.disj([Ast.conj([{:permutes, [one, two], [1, 2]}]), tied]), [[1, 1, 2], [2, 2, 1]]}
+        ],
+        {shape, prover} <- [summed: :zinc_plus, split: :plonky3] do
+      {:ok, uair} = Uair.emit(pred, Interpretation.new(rows), [], nil, shape)
       assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, prover: prover)
       uair
     end
@@ -875,6 +879,77 @@ defmodule Examples.EUair do
 
     assert {:error, {:natural_exceeds_bound, %{bits: 62}} = refusal} = Uair.emit(sale, priced)
     refusal
+  end
+
+  @doc """
+  A natural read off a row is bounded where the lookup holds the row, which is inside the trace.
+  So a read that nothing else keeps there has a column of its own, equated to it. The forger
+  moves the last column past the end, and in the split shape takes the clause that reads there.
+  """
+  @spec a_natural_is_read_inside_the_trace() :: [Uair.t()]
+  example a_natural_is_read_inside_the_trace do
+    pointed = Ast.natural(Ast.cell(1, 2))
+    ahead = Ast.disj([Ast.eq(Ast.cell(2), 0), Ast.conj([Ast.natural(Ast.at(1, :x, 1, 1))])])
+
+    for {pred, inside, outside} <- [
+          {Ast.conj([pointed]), [2, 3, 1], [2, 3, 4]},
+          {Ast.conj([Ast.natural(Ast.at(2, :x, 1, 0)), ahead]), [1, 1, 0], [1, 1, 1]}
+        ],
+        {shape, opts} <- [summed: [unchecked: true], split: [prover: :plonky3]] do
+      witness = &Interpretation.new([[5, 6, 7], &1])
+      refute Semantics.valid?(pred, witness.(outside))
+      {:ok, uair} = Uair.emit(pred, witness.(inside), [], nil, shape)
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, opts)
+
+      forged =
+        for {cells, row} <- Enum.zip(uair.columns, uair.rows) do
+          case row do
+            2 -> List.replace_at(cells, 0, List.last(outside))
+            {:selector, clause} -> List.replace_at(cells, 0, clause - 1)
+            _other -> cells
+          end
+        end
+
+      assert 2 in uair.rows
+      forged = %{uair | columns: forged}
+      assert {:error, _refusal} = Prover.prove_uair(forged, opts)
+      uair
+    end
+  end
+
+  @doc """
+  A lookup proves that something holds and says no number, so what is proved by one cannot stand
+  in a reified predicate, whose number would be the prover's to choose.
+  """
+  @spec an_obligation_is_not_reified() :: Refusal.t()
+  example an_obligation_is_not_reified do
+    pred = Ast.eq({:reify, Ast.conj([Ast.natural(Ast.cell(1))])}, Ast.cell(2))
+
+    assert {:error, {:obligation_reified, %{obligation: :natural}} = refusal} =
+             Uair.emit(pred, Interpretation.new([[3], [0]]))
+
+    refusal
+  end
+
+  @doc """
+  A comparison may be with the index, or all that a predicate says. One on a cell may be all that
+  a clause says, and what the other clauses read is laid all the same.
+  """
+  @spec a_natural_stands_alone() :: [Uair.t()]
+  example a_natural_stands_alone do
+    index = Ast.natural(Ast.sub(:x, Ast.cell(1)))
+    ahead = Ast.natural(Ast.add(:x, 7))
+    beside = &Ast.disj([Ast.conj([Ast.natural(Ast.cell(1))]), Ast.eq(&1, 9)])
+    tie = Ast.at(1, :x, 0, 2)
+    pointed = Ast.cell(1, 1)
+
+    for pred <- [index, ahead, beside.(tie), beside.(pointed)], shape <- [:summed, :split] do
+      {:ok, uair} = Uair.emit(Ast.conj([pred]), Interpretation.new([[1, 2, 3]]), [], nil, shape)
+      assert Uair.holds?(uair)
+      prover = if shape == :summed, do: :zinc_plus, else: :plonky3
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, prover: prover)
+      uair
+    end
   end
 
   @doc "A tampered limb must be rejected while the value it spells stays unchanged."

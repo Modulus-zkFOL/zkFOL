@@ -103,6 +103,9 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "a clause head names its column with a constant or a variable, not #{inspect(head)}"}
 
+  defp said({:obligation_reified, %{obligation: tag}}),
+    do: {:restructure, "a reified predicate is a number, and #{tag} is proved by a lookup"}
+
   defp said({:arguments_exceed_rows, %{args: args, rows: rows}}),
     do: {:restructure, "#{args} arguments for a relation of #{rows} rows"}
 

@@ -5,7 +5,7 @@
 Please do not report security vulnerabilities through public GitHub issues.
 
 Use GitHub's private reporting instead: the **Report a vulnerability** button on
-this repository's [Security tab](https://github.com/Modulus-zkFOL/zkFOL/security/advisories/new).
+this repository's [Security tab](https://github.com/Modulus-zkFOL/zkFOL-Plus/security/advisories/new).
 That opens a draft advisory that only the maintainers can see.
 
 Please include, as far as you can:

@@ -1,117 +1,140 @@
-# What zkFOL's logic needs from a field
+# Arithmetising First-Order Logic over Prime and Binary Fields
 
-*From first-order logic to finite fields and binary fields: a path for zkFOL*
+*What zkFOL's logic needs from a field*
 
-Research report, 20 December 2026
-
-This report asks what mathematics carries zkFOL's first-order logic from the integers, where its
-semantics lives, to finite fields and binary fields, and what that means for proving speed. zkFOL
-today proves on Zinc+; the constraint-shape changes measured here are a prototype against zkFOL
-0.7.0, and the recommendations of Section 7 have not been adopted.
-
-**Conventions.** [E] executed in this research, [S] read in a source, [A] argued here. Appendix A
-maps each claim to its evidence and defines the environment tags (P, L, Z, M-bench, M-zkfol)
-carried by measured figures; paper figures are the papers' own. "Integer SNARKs" is Gabbay and
-Mendelsohn's draft of 29 September 2026, "2024/954" is ePrint 2024/954, "the fol-zinc draft" the
-June 2026 conference draft; zkFOL is version 0.7.0 (738a0a3) and Zinc+ the commit it pins (ad21f9e).
-Notation: [φ] is the value of the integer semantics of Integer SNARKs Figure 3 (2024/954 writes the
-same brackets for its univariate semantics), ⟨φ⟩ the enriched polynomial of Integer SNARKs Figure 2,
-whose value at a row is [φ], and V(φ) the value of any other encoding; "Figure 2 verbatim" means ⟨φ⟩
-used unchanged as the constraint. Appendix D explains the Zinc+ and zkFOL terms.
+Modulus zkFOL. Technical report, 20 December 2026; revised 22 December 2026.
 
 ## Abstract
 
-The question was what mathematics takes zkFOL's first-order logic from the integers to finite fields
-and binary fields, the way the zkFOL papers took it from logic to polynomials, so that zkFOL can
-reach the speed of Zinc+. The route to Zinc+ needs no new semantics: Zinc+ checks every constraint
-as an integer identity modulo a large prime drawn after the commitments (the fingerprinting move of
-LFKN and Shamir), and Integer SNARKs Figure 2 transfers to it under one hypothesis that should be
-stated, the integrality of the cells the formula reads. Zinc+'s binary-polynomial columns are read
-as integers by evaluation at X = 2, which is exactly the mkQ map of Integer SNARKs. Zinc+'s speed
-comes from the density and shape of its arithmetisation and its protocol choices rather than from
-cheap bits [A]. Changing the shape of what zkFOL emits (one constraint per top-level conjunct,
-clause selectors for disjunctions), with a small change to zkFOL's native bridge so that it passes
-Zinc+ several constraints, halved prove time on the longest trace measured, with the same traces
-accepted and refused [E, env P]. For fixed prime fields and binary fields we give compilations of
-Integer SNARKs' Figure 1 syntax with soundness and completeness theorems, side conditions and costs.
-Among the logical connectives only conjunction must be redesigned, using one of five resources
-(constraints, randomness, witness columns, degree or field size); terms need no-wraparound
-conditions or limbs, range checks become bit decompositions or lookups, and in characteristic 2
-integer arithmetic moves into carry and multiplication gadgets. One principle covers every route:
-conjunction packs values as coordinates in an extension without zero divisors, disjunction
-multiplies there, and Figure 2's sum of squares is the norm of that packing for conjunctions of up
-to 2, 4 or 8 atoms.
+Integer SNARKs (Gabbay and Mendelsohn) arithmetise first-order logic over the integers: truth maps
+to 0, an equation t = u to (t − u)², conjunction to a sum and disjunction to a product. Most fast
+proof systems compute in a finite field instead, where a sum of squares can vanish without any of
+its terms vanishing. We show what the logic needs from the field beneath it, and we give
+compilations of the same logic to fixed prime fields and to binary fields, each with a soundness
+and completeness theorem, its side conditions and its costs. Among the logical connectives only
+conjunction must be redesigned. We classify exact conjunctions by the resource they spend
+(constraints, randomness, witness columns, degree or field size) and give lower bounds that explain
+the trade-offs. One principle covers every construction: conjunction packs atoms as coordinates in
+an extension without zero divisors, disjunction multiplies there, and the sum of squares of the
+integer semantics is the norm of that packing for conjunctions of up to 2, 4 or 8 atoms. We also
+show that Zinc+, which checks integer identities modulo a large prime drawn after the commitments,
+needs no new semantics beyond the integrality of the cells a formula reads, and that its
+binary-polynomial columns are read as integers by evaluation at X = 2, which is the mkQ map of
+Integer SNARKs. Finally, we give a constraint shape for zkFOL, with one constraint per top-level
+conjunct and clause selectors for disjunctions. On the longest trace we measured, on four threads,
+it about halves Zinc+'s prove time while giving the same verdict on every trace we tested.
 
-## 1. The answer in one page
+**Keywords:** first-order logic, arithmetisation, SNARKs, integer semantics, finite fields, binary
+fields, Zinc+
 
-1. **Zinc+ already checks the integer semantics.** [S, A] Zinc+ checks each constraint, written
-   over Z[X], modulo a 128- to 256-bit prime drawn from the transcript after the commitments (zkFOL:
-   256 bits, none pinned). A nonzero integer survives reduction modulo such a prime except with
-   negligible probability (at most 2^−246.5 for a 510-bit value), so Figure 2's sums of squares are
-   sound on Zinc+ for the cells that lookups or booleanity make integral. Elsewhere the commitment
-   extracts rational cells: Figure 2 is exact over Q, so Zinc+ proves a Q-valued model whose
-   looked-up and Boolean cells are natural, and whether that model yields an N-model is still to be
-   checked statement by statement (Section 3.1; Section 8, question 1).
-2. **The bridge to binary polynomials is evaluation at 2, which is mkQ.** [A, E] A binary_poly cell
-   has 0/1 coefficients and b2int(s) = S(2) for S(X) = Σ_ν s_ν X^(ν−1), so ⟨φ⟩ with binary_poly
-   cells lies in the ideal (X − 2) iff the integer semantics holds (Theorem 4, under four
-   conditions).
-3. **Where Zinc+'s speed comes from.** [S, E, A] Density and shape: one cell per 32-bit word, free
-   rotations, 32-bit addition as one linear (X − 2) constraint, many low-degree constraints (the
-   SHA-256 slice has 17, of degree at most 2), a faster ideal-check path for linear constraints (the
-   MLE-first lane), an integer NTT encoder, folding and rate 1/8. This attribution comes from the
-   code and from measurements of components; the showcase itself was not re-run. A binary_poly
-   column costs 2.4x to 3.9x an i64 int column to prove, though 2.2x to 2.9x less than the 32
-   one-bit int columns (without booleanity constraints) it would replace; the upper ends, 3.9x and
-   2.9x, come from single-threaded runs [E, env M-bench]. Width matters more: a 7040-bit int column
-   costs 1,578x an i64 column to commit [E, env M-zkfol].
-4. **The shape changes and their effect.** [E, env P] zkFOL emits one constraint per statement, the
-   whole Figure 2 polynomial, of degree 6 on the register recurrences and 12 on the doubling
-   kernels. One constraint per top-level conjunct plus clause selectors for the member disjunctions
-   lowers the degree to 2 (3 on the kernels) and brings prove time to 0.48x to 0.50x of today's at
-   4,096 and 8,192 rows (at 8,192, 2,062.1 ms to 992.8 ms, or 1,026.0 ms with protocol booleanity
-   as well) and 0.52x to 0.58x at 1,024 rows, with proofs 5% to 7% larger. 2,520 differential forgeries get the baseline's verdict and every forged trace sent to
-   the prover is refused. The selectors do the work (the split alone gives 0.70x to 0.74x); gains
-   shrink on 8- to 16-row traces, and at the 7040-bit cell tier the prototype's selectors cost more
-   than they save. The prototype used one selector column per branch, more than Theorem 5 needs
-   (Section 3.5), so its column costs are upper bounds and choosing the shape by tier is provisional
-   [A].
-5. **Fixed prime fields** (Plonky3 or Stwo style). [A, E] Theorem 6 gives an AIR over F_p for
-   Integer SNARKs Figure 1, sound and complete under Cond(p): 2^w ≤ p, length below p, no wraparound
-   in any atom, one inequality per range check. Disjunction stays a product, equality loses its
-   square, conjunction is rebuilt (Section 2.3), and order becomes bit-decomposed differences or
-   lookups. The power function needs p > (2^w − 1)²: 32-bit cells in Goldilocks, 15-bit cells in the
-   31-bit fields.
-6. **Binary fields** (Binius style). [A, E] In the binary tower, setting V(φ ∧ ψ) = V(φ) + X_h V(ψ)
-   in the next field gives an exact, deterministic conjunction (2024/954 Remark 6.1.1's indeterminate
-   made algebraic), and disjunction stays a product; the cost moves to integer arithmetic and to
-   lookups (Theorem 8).
-7. **The unifying principle.** [A, E] The semantics needs a positive semiring, and no finite field
-   is one. Each route either keeps N and fingerprints (Zinc+), or keeps "disjunction = product in a
-   domain" and replaces "conjunction = sum" by an exact conjunction. Conjunction packs the conjuncts
-   as coordinates in an extension without zero divisors (Z[θ], F_{p^m}, the binary tower),
-   disjunction multiplies there, and Figure 2's sum of squares is the norm of that packing in the
-   Gaussian integers, quaternions or octonions. Conjunction can use any of five resources
-   (constraints, randomness, witness columns, degree, field size); disjunction always costs degree or
-   columns.
+## 1. Introduction
 
-## 2. Why the integer semantics needs care in a field
+### 1.1 Background and question
+
+zkFOL proves statements of first-order logic with SNARKs. Its logic is that of Integer SNARKs, a
+compositional translation of first-order logic into arithmetic over the integers: a true statement
+has value 0, an equation t = u has value (t − u)², conjunction and universal quantification add, and
+disjunction and existential quantification multiply. Every value is a natural number, so a sum is 0
+exactly when each of its terms is, and the translation is exact.
+
+zkFOL proves these integer identities on Zinc+, which checks them modulo a 128- to 256-bit prime
+(256 bits in zkFOL) drawn from the transcript after the witness is committed. Most fast proof systems
+instead fix a field in advance: the 31-bit primes of Plonky3 and Stwo, the 64-bit Goldilocks prime
+of Plonky3, or the binary fields of Binius. In a fixed field arithmetic wraps, and the translation is
+no longer exact. Over F_5, for example, 1² + 2² = 0, so the false statement "1 = 0 and 2 = 0" would
+be accepted. This paper asks what the logic needs from the field beneath it, and what it costs to
+provide it.
+
+### 1.2 Contributions
+
+1. **What the semantics needs from a field (Sections 2.1 to 2.3).** We show that the integer
+   semantics is a positive semiring semantics, that no finite field is positive, and that among the
+   connectives only conjunction must be redesigned. An exact conjunction spends one of five
+   resources: constraints, randomness, witness columns, degree or field size. Theorem 1 gives degree
+   lower bounds for conjunction and disjunction and field sizes at which one equation suffices
+   for bounded atoms; disjunction has no such escape, and always costs degree or columns.
+2. **Packing and norms (Section 2.4).** Conjunction packs the conjuncts as coordinates in an
+   extension without zero divisors (Z[θ], F_{p^m} or the binary tower), and disjunction multiplies
+   there (Proposition 2). The sum of squares of the integer semantics is the norm of this packing in
+   the Gaussian integers, quaternions or octonions. Each route below either keeps the natural
+   numbers and fingerprints them modulo a random prime, or keeps disjunction as a product in a
+   domain and replaces conjunction as a sum by an exact conjunction.
+3. **Integers modulo a transcript prime (Sections 3.1 and 3.2).** We show that Zinc+ already checks
+   the integer semantics when the cells a formula reads are integral (Proposition 3), and that its
+   binary-polynomial columns are read as integers by evaluation at X = 2, the mkQ map of Integer
+   SNARKs, under four conditions (Theorem 4).
+4. **A constraint shape for zkFOL (Sections 3.4 and 3.5).** zkFOL emits one constraint per
+   statement, the whole Figure 2 polynomial of Integer SNARKs, of degree 6 on the register
+   recurrences and 12 on the doubling kernels. We give a shape with one constraint per top-level
+   conjunct and clause selectors for disjunctions (Theorem 5), which lowers the degree to 2 (3 on
+   the kernels). On Zinc+ it takes the 8,192-row register recurrence from 2,062.1 ms to 992.8 ms, or
+   1,026.0 ms with protocol booleanity as well, with proofs 5% to 7% larger, and it gives the
+   baseline's verdict on 2,520 differential forgeries (env P).
+5. **Fixed prime fields (Section 4).** We compile the logic to an AIR over F_p that is sound and
+   complete under explicit conditions on the prime, the cell width and the trace length (Theorem 6
+   and Cond(p)). Disjunction stays a product, an equation loses its square, and order becomes
+   bit-decomposed differences or lookups. The power function needs p > (2^w − 1)², which gives 32-bit
+   cells over Goldilocks and 15-bit cells over the 31-bit fields.
+6. **Binary fields (Section 5).** In the binary tower, V(φ ∧ ψ) = V(φ) + X_h V(ψ) in the next field
+   is an exact and deterministic conjunction (Theorem 7), which makes the indeterminate of 2024/954
+   Remark 6.1.1 algebraic. Disjunction stays a product, and the cost moves to integer arithmetic and
+   to lookups, for which we give a compilation with its side conditions (Theorem 8).
+
+### 1.3 Status of the results
+
+The eight numbered results are Theorems 1 and 4 to 8 and Propositions 2 and 3. Theorems 5 and 7
+come with proofs of their main statements, Theorem 6 with a proof sketch, and the others with
+arguments. All of
+them except Proposition 3 were also checked by computer on small cases; for Proposition 3 we
+computed the numerical bounds. Section 3.4's constraint shape is a prototype against zkFOL 0.7.0
+and has not been adopted. Appendix A maps each claim to its evidence.
+
+### 1.4 Organisation
+
+Section 2 sets out what the integer semantics needs from a field. Sections 3, 4 and 5 treat three
+routes: integers modulo a transcript prime (Route A), fixed prime fields (Route B) and binary fields
+(Route C). Section 6 relates the work to the literature, Section 7 describes future work, and Section
+8 lists open questions. Appendix A gives the experimental setup and the evidence for each claim,
+Appendix B the bibliography, Appendix C the side conditions and parameter tables, Appendix D a
+glossary of Zinc+ and zkFOL terms, and Appendix E implementation notes for zkFOL.
+
+### 1.5 Notation and conventions
+
+[φ] is the value of the integer semantics of Integer SNARKs Figure 3 (2024/954 writes the same
+brackets for its univariate semantics), ⟨φ⟩ is the enriched polynomial of Integer SNARKs Figure 2,
+whose value at a row is [φ], and V(φ) is the value of any other encoding. "Figure 2 verbatim" means
+⟨φ⟩ used unchanged as the constraint. "Integer SNARKs" is Gabbay and Mendelsohn's draft of 29
+September 2026, "2024/954" is ePrint 2024/954, and "the fol-zinc draft" is their June 2026 conference
+draft. zkFOL is version 0.7.0 (738a0a3) and Zinc+ is the commit it pins (ad21f9e). Every measured
+figure carries the tag of the environment it ran in (P, L, Z, M-bench or M-zkfol), defined in
+Appendix A; figures quoted from papers are the papers' own.
+
+## 2. What the integer semantics needs from a field
+
+This section identifies the property of the natural numbers on which the integer semantics relies,
+follows it into finite fields construct by construct, and classifies what can replace it where it
+fails.
 
 ### 2.1 Positivity
 
 A commutative semiring is *positive* when it is zero-sum-free (a + b = 0 ⇒ a = b = 0) and has no
-zero divisors; equivalently, its zero test is a homomorphism to the Booleans [S: Dannert, Grädel,
-Naaf and Tannen]. The integer semantics of Integer SNARKs Figure 3 is a semiring semantics: [φ] is
-the Grädel-Tannen N-semantics of nnf(¬φ) when an equation t = t′ is read as a relational atom with
-provenance (t − t′)² (Grädel and Tannen themselves give equality atoms the values 0 and 1) [A; E on
-3,000 random sentences]. So "[φ] = 0 iff φ holds" is the positivity of N, and by the Fundamental
-Property (Grädel and Tannen, Proposition 5) reduction modulo q, a semiring homomorphism, commutes
-with the semantics. What reduction loses is truth preservation: the only nonempty, additively
-closed, zero-sum-free subset of F_p is {0}.
+zero divisors; equivalently, its zero test is a homomorphism to the Booleans (Dannert, Grädel, Naaf
+and Tannen). The integer semantics of Integer SNARKs Figure 3 is a semiring semantics: we argue that
+[φ] is the Grädel-Tannen N-semantics of nnf(¬φ) when an equation t = t′ is read as a relational atom
+with provenance (t − t′)² (Grädel and Tannen themselves give equality atoms the values 0 and 1), and
+we checked this by computer on 3,000 random sentences. It follows that "[φ] = 0 iff φ holds" is the
+positivity of N, and that, by the Fundamental Property (Grädel and Tannen, Proposition 5), reduction
+modulo q, a semiring homomorphism, commutes with the semantics. Reduction does not preserve truth,
+however, because no finite field is positive: the only nonempty, additively closed, zero-sum-free
+subset of F_p is {0}.
 
 ### 2.2 What survives and what fails
 
-| construct (Integer SNARKs Figures 2, 3; 2024/954 Figure 2) | property used | in F_p | in characteristic 2 | minimal counterexample [E] |
+For each construct of the translation, the following table gives the property it uses, whether it
+survives in F_p and in characteristic 2, and a minimal counterexample where it fails. We checked the
+counterexamples by computer.
+
+| construct (Integer SNARKs Figures 2, 3; 2024/954 Figure 2) | property used | in F_p | in characteristic 2 | minimal counterexample |
 |---|---|---|---|---|
 | φ ∨ ψ and ∃ as products | no zero divisors | survives | survives | none (fails in Z/4: 2·2 = 0) |
 | t = t′ as a difference | reduced ring | survives; the square only doubles degree | survives; (a − b)² = a² + b² | none |
@@ -122,80 +145,101 @@ closed, zero-sum-free subset of F_p is {0}.
 | terms +, ×, constants | Z embeds in the values | wraps above p | collapses to parity | power function, 3-bit cells: 7·7 ≡ 2 (mod 47); 3·3 = 5 in GF(2^8) |
 | natural(t) as four 8-bit limbs | p > 2^32 | vacuous for p ≤ 2^32 | the weights 2^(8k) vanish | zkFOL's own forged "13 mod 7919 = 7932" passes its polynomial and limb checks over BabyBear and Mersenne31 |
 
-Figure 2 evaluated verbatim modulo p needs p above the largest sum at an AND node: for the power
-function, p > (2^w − 1)^4 + 2^(2w) + (2^w − 1)², which is 2,514 at w = 3 [A]. Below it, false whole
-tables are accepted up to p = 53 at w = 2 (3^0 = 2) and p = 2,417 at w = 3 (7^6 = 0) [E], above the 37
-and 113 reported by an earlier pass that tested primes below 140 only.
+Among the logical connectives, then, only conjunction must be redesigned. We argue that Figure 2
+evaluated verbatim modulo p needs p above the largest sum at an AND node: for the power function,
+p > (2^w − 1)^4 + 2^(2w) + (2^w − 1)², a bound of 2,514 at w = 3. Below this bound we found by
+computer that false whole tables are accepted up to p = 53 at w = 2 (for example, 3^0 = 2) and up to
+p = 2,417 at w = 3 (for example, 7^6 = 0).
 
 ### 2.3 Five resources for conjunction
 
-**Theorem 1 (lower bounds).** [A; E on small cases] (a) If f ∈ F[v_1, ..., v_k], F a finite field,
-vanishes exactly at v = 0 on all of F^k, then deg f ≥ k (Chevalley-Warning), and the norm form of
-F_{q^k}/F_q attains k. (b) If f vanishes exactly where Π_i v_i = 0, then deg f ≥ k, also on every
-box of values containing 0. (c) Part (a) needs atoms ranging over all of F^k. If every |v_j| ≤ B, as
-for atoms over range-checked cells, one deterministic equation suffices once p is large:
+We first bound from below the degree of an exact conjunction and of an exact disjunction, and give
+field sizes at which one equation suffices for bounded atoms.
+
+**Theorem 1 (lower bounds).** (a) If f ∈ F[v_1, ..., v_k], F a finite field, vanishes exactly at
+v = 0 on all of F^k, then deg f ≥ k (Chevalley-Warning), and the norm form of F_{q^k}/F_q attains k.
+(b) If f vanishes exactly where Π_i v_i = 0, then deg f ≥ k, also on every box of values
+containing 0. (c) Part (a) needs atoms ranging over all of F^k. If every |v_j| ≤ B, as for atoms
+over range-checked cells, one deterministic equation suffices once p is large:
 
 $$\sum_{j=1}^{k}(2B+1)^{j-1}v_j=0 \text{ in } \mathbb F_p \iff v=0,\quad\text{exactly when}\quad p>\frac{(2B+1)^k-1}{2},$$
 
-and the sum of squares Σ_j v_j² (degree 2 for every k) is exact for every p > kB². The bound of
-(a) counts atom values: for atoms that are polynomials in n free cells the Chevalley-Warning count
-is n, which can be smaller than k (five atoms over two cells admit a single equation of degree 2)
-[E].
+and the sum of squares Σ_j v_j² (degree 2 for every k) is exact for every p > kB².
 
-So an exact conjunction uses one of five resources. **Constraints**: one per conjunct.
-**Randomness**: 2024/954 Remark 6.1.1(1)'s Z[φ] + Z′[φ′], exact as a polynomial identity with one
-challenge per AND-nesting level used as powers,
+*Status.* Argued; checked by computer on small cases.
 
-$$V(\varphi_1\wedge\dots\wedge\varphi_k)=\textstyle\sum_{j=1}^{k}\Lambda_d^{\,j-1}V(\varphi_j),$$
+The bound of (a) counts atom values. For atoms that are polynomials in n free cells the
+Chevalley-Warning count is n, which can be smaller than k: we checked by computer an example with
+five atoms over two cells, which admits a single equation of degree 2.
 
-with error D_Z/|K| over the challenge field K, D_Z being the total degree in the challenges
-(Appendix C.9); one challenge shared across levels is unsound (Section 4.4). **Witness columns**: an
-inverse witness turns a value into a falsity bit ({v·w = f, v(1 − f) = 0}), and clause selectors.
-**Degree**: norm forms such as x² − n·y² with n a non-residue (Figure 2's two squares when p ≡ 3 mod
-4). **Field size**: bounded atoms and p above the bound of (c); Zinc+'s random 256-bit prime
-supplies this resource for Figure 2's conjunction, probabilistically. Disjunction has no such
-escape: by (b), a k-way disjunction costs degree k or extra columns.
+An exact conjunction therefore uses one of five resources:
+
+- **Constraints**: one per conjunct.
+- **Randomness**: the form Z[φ] + Z′[φ′] of 2024/954 Remark 6.1.1(1), which is exact as a polynomial
+  identity with one challenge per AND-nesting level used as powers,
+
+  $$V(\varphi_1\wedge\dots\wedge\varphi_k)=\textstyle\sum_{j=1}^{k}\Lambda_d^{\,j-1}V(\varphi_j),$$
+
+  with error D_Z/|K| over the challenge field K, D_Z being the total degree in the challenges
+  (Appendix C.9). One challenge shared across levels is unsound (Section 4.4).
+- **Witness columns**: an inverse witness, which turns a value into a falsity bit
+  ({v·w = f, v(1 − f) = 0}), and clause selectors.
+- **Degree**: norm forms such as x² − n·y² with n a non-residue (Figure 2's two squares when
+  p ≡ 3 mod 4).
+- **Field size**: bounded atoms and p above the bound of (c). Zinc+'s random 256-bit prime supplies
+  this resource for Figure 2's conjunction, probabilistically.
+
+Disjunction has no such escape: by (b), a k-way disjunction costs degree k or extra columns.
 
 ### 2.4 Packing and norms
 
-**Proposition 2 (packing).** [A; E] Let R be an integral domain and A an R-algebra, free with basis
+One principle covers every route in this paper: conjunction packs the conjuncts as coordinates in an
+extension without zero divisors, and disjunction multiplies there.
+
+**Proposition 2 (packing).** Let R be an integral domain and A an R-algebra, free with basis
 ω_1, ..., ω_m and without zero divisors (not necessarily commutative or associative); put
 π(v) = Σ_j v_j ω_j. Then π(v) = 0 iff v = 0, and a product of elements of A (in any bracketing) is 0
 iff a factor is. Hence ∨_{i≤k} ∧_{j≤m_i} (v_ij = 0), every m_i ≤ m, holds iff the m coordinates of
 Π_i π(v_i) vanish, and each coordinate is k-linear in the atoms. If N : A → R is multiplicative and
 vanishes only at 0, the single equation N(Π_i π(v_i)) = Π_i N(π(v_i)) = 0 is equivalent.
 
-Instances (universal statements are argued [A] or standard [S]; execution [E] covered the ranges
-given):
-- **Z[i]** with N(x + iy) = x² + y² [E]. Figure 2's value of (e_1 ∧ e_2) ∨ (e_3 ∧ e_4) is a norm,
+*Status.* Argued; checked by computer on the instances below.
+
+The instances are as follows. Their universal statements are argued here or standard, and our
+computer checks covered the ranges given.
+
+- **Z[i]** with N(x + iy) = x² + y², checked by computer. Figure 2's value of
+  (e_1 ∧ e_2) ∨ (e_3 ∧ e_4) is a norm,
 
   $$(e_1^2+e_2^2)(e_3^2+e_4^2)=N\big((e_1+ie_2)(e_3+ie_4)\big),$$
 
   so the two degree-2 equations e_1e_3 − e_2e_4 = 0 and e_1e_4 + e_2e_3 = 0 replace one of degree 4,
   with no extra column.
 - **Z[x]/(f)** for every monic f irreducible over Q, of any degree m (for example θ^m = 2), since
-  Z[x]/(f) lies in a number field [A]; no zero divisor was found among small coordinates in any such
-  ring tried, and every reducible f tried has one [E].
-- **Quaternions and octonions** (m = 4, 8). Their norms are sums of 4 and 8 squares (Euler, Degen)
-  [S], so Figure 2's value of a disjunction of conjunctions of at most 4 (or 8) atoms is the norm of
-  the packed product [A; E on random disjunctions]. By Hurwitz's theorem [S] a composition formula
-  (x_1² + ... + x_m²)(y_1² + ... + y_m²) = z_1² + ... + z_m², with each z_l bilinear, exists only for
-  m = 1, 2, 4 and 8, so beyond 8 atoms Figure 2's value is the norm of no packing into an
-  m-dimensional algebra [A] (the product with m² coordinates, which is CNF, always exists), while
-  Z[θ] packs any width.
-- **F_{p^m} over F_p**: f must be irreducible modulo p. x² − n with n a non-residue works for every
-  odd p [A; E for p < 200]; Z[i] mod p fails for p ≡ 1 mod 4 ((1 + 2i)(1 + 3i) ≡ 0 mod 5) [E];
-  x^4 + 1 factors modulo every prime [A; E for the primes below 1,000]; and quaternions and
-  octonions have zero divisors over every F_p, since their norm forms are isotropic there [A; E for
-  p ≤ 7]. The norm forms of Section 2.3 are the norms of these packings.
-- **The binary tower** (Section 5) is a degree-2 packing at each level, and **Kronecker packing**
-  (θ = 2B + 1) is Theorem 1(c), the same move as mkQ's evaluation at 2.
+  Z[x]/(f) lies in a number field. By computer we found no zero divisor among small coordinates in
+  any such ring we tried, and we found one for every reducible f we tried.
+- **Quaternions and octonions** (m = 4, 8). Their norms are sums of 4 and 8 squares (Euler, Degen).
+  It follows that Figure 2's value of a disjunction of conjunctions of at most 4 (or 8) atoms is the
+  norm of the packed product, which we also checked by computer on random disjunctions. By Hurwitz's
+  theorem a composition formula (x_1² + ... + x_m²)(y_1² + ... + y_m²) = z_1² + ... + z_m², with
+  each z_l bilinear, exists only for m = 1, 2, 4 and 8. Beyond 8 atoms Figure 2's value is therefore
+  the norm of no packing into an m-dimensional algebra (the product with m² coordinates, which is
+  CNF, always exists), while Z[θ] packs any width.
+- **F_{p^m} over F_p**, where f must be irreducible modulo p. The polynomial x² − n with n a
+  non-residue works for every odd p (checked by computer for p < 200). Z[i] mod p fails for
+  p ≡ 1 mod 4 (checked by computer; for example, (1 + 2i)(1 + 3i) ≡ 0 mod 5). The polynomial x^4 + 1
+  factors modulo every prime (checked by computer for the primes below 1,000). Quaternions and
+  octonions have zero divisors over every F_p, since their norm forms are isotropic there (checked
+  by computer for p ≤ 7). The norm forms of Section 2.3 are the norms of these packings.
+- **The binary tower** (Section 5), which is a degree-2 packing at each level.
+- **Kronecker packing** (θ = 2B + 1), which is Theorem 1(c), the same move as mkQ's evaluation at 2.
 
 The challenge form is packing in the polynomial ring Z[λ] without reduction: reducing modulo an
 irreducible f of degree m leaves m constraints, and a random λ leaves one, at error degree/|K|.
 
-Costs for a disjunction of k clauses, each a conjunction of m atoms of degree δ [E on 39 exhaustive
-families; A in general]:
+For a disjunction of k clauses, each a conjunction of m atoms of degree δ, the encodings cost as
+follows. We checked the encodings by computer in 39 exhaustive checks, and argue their costs in
+general.
 
 | encoding | constraints | degree | extra columns | randomness |
 |---|---|---|---|---|
@@ -206,124 +250,169 @@ families; A in general]:
 | selectors (Theorem 5) | km | δ + 1 | k − 1 | none |
 | selectors over ⌈k/g⌉ groups of g packed clauses | ⌈k/g⌉·m | gδ + 1 | ⌈k/g⌉ − 1 | none |
 
-For the power function of Integer SNARKs Appendix D (clauses of 2 and 3 atoms): Figure 2, one
-constraint of degree 6; packing in Z[2^(1/3)], three of degree 3 and no column; selectors, five of
-degree 3 and one column (the SK example is in Appendix C.8).
+For the power function of Integer SNARKs Appendix D (clauses of 2 and 3 atoms), Figure 2 gives one
+constraint of degree 6; packing in Z[2^(1/3)] gives three of degree 3 and no column; and selectors
+give five of degree 3 and one column. The SK example is in Appendix C.8.
 
-## 3. Route A: Zinc+ as it is (recommended first)
+## 3. Route A: integers modulo a transcript prime
+
+Route A keeps the integer semantics and checks its identities on Zinc+ as it is, modulo a prime
+drawn from the transcript. Sections 3.1 and 3.2 set out what the soundness of this route rests on,
+Section 3.3 describes what zkFOL emits, and Sections 3.4 to 3.6 give a constraint shape for zkFOL,
+our measurements of it and the limits of these encodings. Appendix D explains the Zinc+ and zkFOL
+terms.
 
 ### 3.1 Integer identities modulo a transcript prime
 
-Zinc+ commits the witness columns, draws q, combines the rows with weights eq(r, ·) at a random
-point r into one claim per constraint, tests each claim against its own ideal, and ties the claims
-to the commitments in one sumcheck that folds the constraints with powers of a later challenge [S]
-(Appendix D). Integer SNARKs Remark 34's random combination over rows is the eq(r, ·) weighting
-(structured weights, error μ/q rather than 1/q, with μ = ⌈log2 l⌉ the number of row variables). The
-fold batches claims already tested one by one, so it plays the part of 2024/954 Remark 6.1.1's Z, Z′
-only for top-level conjuncts: UAIR constraints contain no challenge symbols.
+Zinc+ commits the witness columns, draws a prime q from the transcript, combines the rows with
+weights eq(r, ·) at a random point r into one claim per constraint, tests each claim against its own
+ideal (the ideal check), and ties the claims to the commitments in one sumcheck that folds the
+constraints with powers of a later challenge (Appendix D). The random combination over rows of
+Integer SNARKs Remark 34 is this eq(r, ·) weighting (structured weights, error μ/q rather than 1/q,
+with μ = ⌈log2 l⌉ the number of row variables for a trace of length l). The fold batches claims that
+have already been tested one by one, so it plays the part of Z and Z′ in 2024/954 Remark 6.1.1 only
+for top-level conjuncts: UAIR constraints contain no challenge symbols.
 
-**Proposition 3 (integer identities modulo a transcript prime).** [A; numbers E] Fix the extracted
-witness. If at some row other than the last a constraint's value (its numerator, for rational
-cells) is an integer R ≠ 0 with |R| < 2^h, then for q uniform among λ-bit primes
+**Proposition 3 (integer identities modulo a transcript prime).** Fix the extracted witness. If at
+some row other than the last a constraint's value (its numerator, for rational cells) is an integer
+R ≠ 0 with |R| < 2^h, then for q uniform among λ-bit primes
 
 $$\Pr_q[\,q\mid R\,]\le\frac{\lfloor h/(\lambda-1)\rfloor}{P_\lambda},\qquad P_\lambda\approx\frac{2^{\lambda-1}}{\lambda\ln 2};$$
 
-otherwise the ideal check accepts with probability at most μ/q, the later steps add terms of order
-dμ/q, and the commitment adds its proximity error. For a 510-bit R the first term is 2^−118.5,
-2^−182.9 and 2^−246.5 at λ = 128, 192 and 256.
+when q does not divide R, the ideal check accepts with probability at most μ/q, the later steps add
+terms of order dμ/q, and the commitment adds its proximity error. Here P_λ is the number of λ-bit
+primes and d the largest constraint degree. For a 510-bit R the first term, the displayed bound, is
+2^−118.5, 2^−182.9 and 2^−246.5 at λ = 128, 192 and 256.
 
-*Integrality.* Zip+ extracts rational cells [S: Zinc+ `README.md:52`] of bounded height [S: the
-Zinc+ repository note `docs/limber-2026-1635-sound-row.md:36`; the paper's extraction theorem was
-not read]. Word lookups on int columns make cells integral [S: Zinc+ `README.md:52`], and so does
-booleanity on binary or declared bit columns once q > 2H, for cells of height at most H [A, E:
-Appendix C.3]; Integer SNARKs assumes integer witnesses (lines 431-434, 775-777). Figure 2 stays
-exact over Q (squares are non-negative and Q has no zero divisors), so Proposition 3 gives a
-Q-valued model whose looked-up and Boolean cells are natural. It gives an N-model, as in Integer
-SNARKs Theorem 19, when every cell φ reads is so forced, or when every Q-model of the statement
-yields an N-model.
+*Status.* Argued; the numerical values were computed.
 
-*Degree and error.* The worst case over false traces grows with the constraint's magnitude, about
-degree times cell width (power function, 32-bit cells, coefficient-sum bounds: 2^194 for Figure 2,
-2^97 packed, 2^66 with selectors), so a lower degree also lowers this bound [E]. In 210,000 trials
-(150 false tables for each of 35 statement-encoding pairs, each table tried against 20 fresh 31-bit
-and 20 fresh 61-bit primes; values of at most 60 bits) no false table vanished [E]. *Never pin the
-prime*: a pinned prime voids the sum-of-squares conjunction once atom values can reach about √p,
-since three squares are isotropic modulo every odd prime (Section 2.2); Zinc+'s own code warns
-against pinning [S].
+*Integrality.* The extractor of Zip+, the polynomial commitment of Zinc+, yields rational cells
+(Zinc+ `README.md:52`) of bounded height (the Zinc+ repository note
+`docs/limber-2026-1635-sound-row.md:36`; we have not read the extraction theorem of the Zinc+
+paper). Word lookups on int columns make cells integral (Zinc+ `README.md:52`). So does booleanity
+on binary or declared bit columns once q > 2H, for cells of height at most H, which we argue and
+have checked by computer (Appendix C.3). Integer SNARKs assumes integer witnesses (lines 431 to 434
+and 775 to 777). Its Figure 2 stays exact over Q, since squares are non-negative and Q has no zero
+divisors, so Proposition 3 gives a Q-valued model whose looked-up and Boolean cells are natural. It
+gives an N-model, as in Integer SNARKs Theorem 19, when every cell that φ reads is forced in this
+way, or when every Q-model of the statement yields an N-model.
 
-### 3.2 binary_poly cells via (X − 2)
+*Degree and error.* The worst-case error over false traces grows with the constraint's magnitude,
+which in bits is about the degree times the cell width, so a lower degree also lowers this worst
+case. For the power function with 32-bit cells we computed coefficient-sum bounds of 2^194 for
+Figure 2, 2^97 with packing and 2^66 with selectors. In 210,000 trials (150 false tables for each of
+35 statement-encoding pairs, each table tried against 20 fresh 31-bit and 20 fresh 61-bit primes;
+values of at most 60 bits) no false table vanished.
 
-**Theorem 4 (mkQ is evaluation at 2).** [A; E] For a bit string s, b2int(s) = S(2) with
+*Pinned primes.* Route A rules out a prime that is pinned in advance. A pinned prime voids the
+sum-of-squares conjunction once atom values can reach about √p, since three squares are isotropic
+modulo every odd prime (Section 2.2), and Zinc+'s own code also warns against pinning.
+
+### 3.2 Binary-polynomial cells and evaluation at 2
+
+**Theorem 4 (mkQ is evaluation at 2).** For a bit string s, b2int(s) = S(2) with
 S(X) = Σ_ν s_ν X^(ν−1) (Integer SNARKs Definition 2), so mkQ^x_F(P) = ev_2(P̂) for every enriched
 polynomial P, where P̂ replaces each cell and pointer read by the binary polynomial of its bits. As
 Z[X]/(X − 2) ≅ Z, a judgement is valid iff at every row ⟨φ⟩ with binary_poly cells lies in (X − 2)
-and the range checks hold (Corollary 28). Wider values v = Σ_k 2^(32k)·ψ_2(c_k) over 32-bit cells
-give E′(c) ∈ (X − 2) iff E(v) = 0 over Z.
+and the range checks hold (Integer SNARKs Corollary 28). For wider values v = Σ_k 2^(32k)·ψ_2(c_k)
+over 32-bit cells, with ψ_2 the evaluation at X = 2, E′(c) ∈ (X − 2) iff E(v) = 0 over Z, where E is
+an integer polynomial in such values and E′ is E with each value replaced by the same combination of
+its cells.
 
-On Zinc+ this carries Theorems 19 and 27 and Corollary 28 over under four conditions [S, A]: (i)
-cells of at most 32 bits, or 32-bit limbs; (ii) every cell column inside the protocol's booleanity
-set (public binary columns are supplied by the verifier, so the protocol does not need to check
-them); (iii) a read argument for pointer-read cells (Zinc+'s composed reads take int columns today);
-(iv) the constraints B(B − 1) = 0 move into the protocol's degree-3 booleanity group. The 32
-coefficients bound cells, not the X-degree of constraints (d cells reach 31d, which the ideal check
-handles at linear cost); with 32-bit cells |⟨φ_pow⟩| stays below 2^193 [E] (the coefficient-sum
-bound used in Section 3.1 gives 2^194). Bitwise facts (XOR, AND, rotations) are lifted to Z[X] with
-overflow witnesses, since 2 is a unit after projection [S, E]; zkFOL's logic needs only the integer
-reading.
+*Status.* Argued; checked by computer on small cases.
 
-### 3.3 What the compiler emits today
+We argue that on Zinc+ this carries over Theorems 19 and 27 and Corollary 28 of Integer SNARKs under
+four conditions: (i) cells have at most 32 bits, or are split into 32-bit limbs; (ii) every cell
+column lies inside the protocol's booleanity set (public binary columns are supplied by the
+verifier, so the protocol does not need to check them); (iii) pointer-read cells have a read argument
+(Zinc+'s composed reads currently take int columns); (iv) the constraints B(B − 1) = 0 move into the
+protocol's degree-3 booleanity group. The limit of 32 coefficients applies to cells and leaves the
+X-degree of constraints free: a product of d cells reaches X-degree 31d, which the ideal check
+handles at linear cost. For the power function with 32-bit cells we computed that |⟨φ_pow⟩| stays
+below 2^193 (the coefficient-sum bound used in Section 3.1 gives 2^194). Zinc+ lifts bitwise facts
+(XOR, AND, rotations) to Z[X] with overflow witnesses, since 2 is a unit after projection, and we
+checked these lifts by computer; zkFOL's logic needs only the integer reading.
 
-zkFOL [S] emits one constraint per statement, the Figure 2 polynomial, as a postfix program that the
-NIF interprets into one assert_zero over int columns. Ranges are lookups: natural(t), meaning
-0 ≤ t < 2^32, is four 8-bit limbs under Word(8), and guards and mod add natural slack, quotient and
-remainder cells. A relation instance's predicate is in = 0 ∨ (in = 1 ∧ clause_1) ∨ ..., of degree
-2 + Σ_i max(2, d_i). Pointer reads use Zinc+'s pointer query, with address-bit booleanity (b² − b)²
-inside the polynomial. Cells are committed as integers at one of three tiers (i64, 768-bit,
-7040-bit). The degree is not capped by a cell's 32 coefficients: a constraint of degree 64 proves and
-verifies, and forged traces are refused at every degree [E].
+*Where Zinc+'s speed comes from.* We attribute Zinc+'s speed to the density and shape of its
+arithmetisation and to its protocol choices, rather than to cheap bits: one cell per 32-bit word,
+free rotations, 32-bit addition as one linear (X − 2) constraint, many low-degree constraints (the
+SHA-256 slice has 17, of degree at most 2), a faster ideal-check path for linear constraints (the
+MLE-first lane), an integer NTT encoder, folding and rate 1/8. The attribution rests
+on Zinc+'s code and on our measurements of components; we did not re-run Zinc+'s showcase itself
+(Section 3.5). In those measurements a binary_poly column cost 2.4x to 3.9x an i64 int column to
+prove, though 2.2x to 2.9x less than the 32 one-bit int columns (without booleanity constraints) it
+would replace; the upper ends, 3.9x and 2.9x, come from single-threaded runs (env M-bench). Width
+matters more: a 7040-bit int column cost 1,578x an i64 column to commit (env M-zkfol).
 
-After 0.7.0, zkFOL main [S: pull request #1, commit 1fe76b5] also states a pointer's bounds a row
-back, address-bit booleanity included, so that they hold on the cube's last row, where the UAIR's
-constraints are not required (Appendix D). None of the statements zkFOL emits today reads that
-row's address bits or read result, so no current proof changes meaning [S: commit 1fe76b5];
-pointer statements grow at an unchanged degree. Table 2's pointer statement was measured on 0.7.0,
-before this change.
+### 3.3 What zkFOL emits
 
-### 3.4 The shape changes, and why they are sound over Z
+zkFOL emits one constraint per statement, the Figure 2 polynomial, as a postfix program that its
+native bridge to Zinc+ (the NIF) interprets into one assert_zero over int columns. Range checks are
+lookups: natural(t), meaning 0 ≤ t < 2^32, is four 8-bit limbs under Word(8), and guards and mod add
+natural slack, quotient and remainder cells. The predicate of a relation instance is the member
+disjunction in = 0 ∨ (in = 1 ∧ clause_1) ∨ ..., of degree 2 + Σ_i max(2, d_i), with d_i the degree of
+⟨clause_i⟩; its first branch, in = 0, is the presence branch. Pointer reads use Zinc+'s pointer
+query, with address-bit booleanity (b² − b)² inside the polynomial. Cells are committed as integers
+at one of three tiers (i64, 768-bit, 7040-bit). A cell's 32 coefficients do not cap the degree: we
+checked by computer that a constraint of degree 64 proves and verifies, and that forged traces are
+refused at every degree we tried.
+
+After version 0.7.0, zkFOL's main branch also states a pointer's bounds a row back, address-bit
+booleanity included (pull request #1, commit 1fe76b5), so that they hold on the cube's last row,
+where the UAIR's constraints are not required (Appendix D). None of the statements that zkFOL
+currently emits reads that row's address bits or read result, so no current proof changes meaning
+(commit 1fe76b5); pointer statements grow at an unchanged degree. We measured the pointer statement
+of Table 2 on 0.7.0, before this change.
+
+### 3.4 A constraint shape and its soundness
+
+We propose a constraint shape, defined by (a) and (b), to replace zkFOL's single constraint at the
+i64 cell tier. We also consider two options, (c) as an addition to that shape and (d) as an
+alternative to (b). Section 3.5 measures four combinations of (a) to (d).
 
 (a) **One constraint per top-level conjunct**, unsquared where nothing sums it: t = u becomes t − u,
 a disjunction is the product of its branches, and a conjunction under a disjunction keeps Figure 2's
-sum of squares; over Z this vanishes exactly where Figure 2 does [A]. The squares must stay under
-every remaining sum: without them the power function accepts cells (2, 2, 0) with reads (0, 1, 1)
-[E]. Splitting does not lower a disjunction's degree; zkFOL's maximum moved from 6 to 5 only because
-the presence branch in = 0 loses its square [E].
+sum of squares. Over Z these constraints vanish exactly where Figure 2 does, since a sum of
+non-negative values is 0 iff each of them is, and Z has no zero divisors. The squares must stay
+under every remaining sum: without them, as we checked by computer, the power function accepts cells
+(2, 2, 0) with reads (0, 1, 1). Splitting does not lower a disjunction's degree; in the prototype,
+zkFOL's maximum degree moved from 6 to 5 only because the presence branch in = 0 loses its square
+(Table 2).
 
-(b) **Clause selectors.**
+(b) **Clause selectors.** Each branch of a disjunction gets a selector that multiplies the atoms of
+that branch, and the system of Theorem 5 replaces the product of the branches.
 
-**Theorem 5 (selectors without Booleanity).** [A; E] Over any integral domain (Z, Q, F_p) the
-system Σ_{i≤k} s_i = 1, s_i·v_ij = 0 (all i, j) is solvable iff ∨_i ∧_j (v_ij = 0). Booleanity is not
+**Theorem 5 (selectors without Booleanity).** Over any integral domain (Z, Q, F_p) the system
+Σ_{i≤k} s_i = 1, s_i·v_ij = 0 (all i, j) is solvable iff ∨_i ∧_j (v_ij = 0). Booleanity is not
 needed, k − 1 columns suffice (s_k = 1 − Σ_{i<k} s_i), nested disjunctions sum their selectors to the
-enclosing one, and the degree is one more than the largest atom's. *Proof.* If no disjunct holds,
-each has some v_ij ≠ 0, which forces s_i = 0 against Σ s_i = 1; if disjunct i holds, take s = e_i. ∎
-Since Q is a domain, rational extraction is covered.
+enclosing one, and the degree is one more than the largest atom's.
 
-(c) **Pointer bits under protocol booleanity** instead of (b² − b)², which needs a statement format
-that lists bit columns.
+*Status.* The proof below covers the equivalence, the other claims are argued, and we checked the
+theorem by computer on small cases.
 
-(d) **Packing in Z[θ]**, θ^m = 2 (Proposition 2): half Figure 2's degree, no column.
+*Proof.* If no disjunct holds, each has some v_ij ≠ 0, which forces s_i = 0 against Σ s_i = 1; if
+disjunct i holds, take s = e_i. ∎ Since Q is a domain, the theorem also covers rational extraction.
 
-### 3.5 Measured results
+(c) **Pointer bits under protocol booleanity.** The protocol's booleanity check takes the place of
+(b² − b)²; this needs a statement format that lists bit columns.
 
-The prototype changes only zkFOL's emitter and the NIF's interpreter (several roots, optional bit
-columns), so the baseline and every variant run on one NIF build, interleaved. In baseline mode the
-patched tree emits the same UAIR as 0.7.0 (same op count, columns and degree) and gives proofs of
-the same size in bytes on four statements, and it passes all 234 tests, including their exact-shape
-assertions [E]. Settings: **B** today's compiler; **S** (a); **S+sel** (a) and (b); **S+sel+bits**
-(a), (b) and (c), with selectors also under protocol booleanity; **S+pack** (a) and (d).
+(d) **Packing in Z[θ]**, with θ^m = 2 (Proposition 2). It has half Figure 2's degree and adds no
+column.
+
+### 3.5 Measurements
+
+We built a prototype that changes only zkFOL's emitter and the NIF's interpreter (several roots,
+optional bit columns), so the baseline and every variant ran on one NIF build, interleaved. In
+baseline mode the patched tree emitted the same UAIR as 0.7.0 (same op count, columns and degree) and
+gave proofs of the same size in bytes on four statements, and it passed all 234 tests, including
+their exact-shape assertions. The settings are **B**, the compiler of 0.7.0; **S**, with (a);
+**S+sel**, with (a) and (b); **S+sel+bits**, with (a), (b) and (c), and with the selectors also under
+protocol booleanity; and **S+pack**, with (a) and (d). Table 1 gives one statement at three lengths,
+and Table 2 gives six statements.
 
 **Table 1.** Fibonacci by registers modulo 7919 (guards and mod): median prove time of B, and ratios
-to it; 7 interleaved rounds [E, env P]. Verify time stays within 8% of B for S, S+sel and
-S+sel+bits (S+pack 0.88x to 0.96x); the interquartile ranges of B and S+sel+bits are disjoint at
+to it, over 7 interleaved rounds (env P). Verify time stayed within 8% of B for S, S+sel and
+S+sel+bits (S+pack 0.88x to 0.96x); the interquartile ranges of B and S+sel+bits were disjoint at
 every length.
 
 | rows | B (ms) | S | S+sel | S+sel+bits | S+pack | proof bytes, S+sel+bits / B |
@@ -332,8 +421,8 @@ every length.
 | 4,096 | 1,033.5 | 0.72 | 0.50 | 0.50 | 0.95 | 1.069 |
 | 8,192 | 2,062.1 | 0.71 | 0.48 | 0.50 | 0.93 | 1.057 |
 
-**Table 2.** Six statements from the repository's examples: ratio of median prove time to B, range
-over three runs of 21 interleaved rounds [E, env P].
+**Table 2.** Six statements from the examples in zkFOL's repository: ratio of median prove time to B,
+range over three runs of 21 interleaved rounds (env P).
 
 | statement | rows (cube) | cell tier | max degree B / S / S+sel | S | S+sel | proof bytes S+sel / B |
 |---|---:|---|---|---|---|---:|
@@ -344,34 +433,41 @@ over three runs of 21 interleaved rounds [E, env P].
 | pointer hops (6 composed reads) | 8 | i64 | 6 / 5 / 2 | 0.98 to 1.04 | 0.94 to 1.02 | 1.084 |
 | exact Fibonacci by doubling, n = 10,000 | 16 | 7040-bit | 12 / 11 / 3 | 0.88 to 1.04 | 1.10 to 1.23 | 1.378 |
 
-**Reading.** [A, fitted on E, env P] At a fixed length, prove time fits T ≈ a + b·(d + 2)·ops, with
-d the largest constraint degree (d + 2 is the degree of Zinc+'s constraint sumcheck) and ops the
-program length: fitted on B and S+sel+bits it predicts the other settings within 5.5% from 1,024 to
-8,192 rows, and the constraint term is 57% to 68% of B's time. On the register recurrence selectors
-cut (d + 2)·ops from 4,024 to 1,044, the split to 2,205, and packing only to 3,440, because the
-program is a tree without shared subexpressions and expanding products multiplies its length (16x to
-20x on the doubling kernels, where packing is 1.67x to 2.88x slower than B). The gain grows with
-length because this term scales with the rows, while commitments, openings and lookups dominate at 8
-to 16 rows. At the 7040-bit tier each 0/1 selector column is committed at full width, about 89 KB of
-proof per column. The prototype gives every branch of a disjunction its own selector and keeps the
-constraint Σ_j s_j = s_above, so a k-way disjunction costs k columns (3 on the register recurrences,
-4 on the 7040-bit statement, 11 on Sudoku) [S, E]. Theorem 5 needs only k − 1, and in a member
-disjunction the presence cell can serve as a selector: in·(in − 1) = 0 and in·e = 0 for each atom e
-of the one live clause, or clause selectors summing to in when several clauses are live. The
-measured column and proof-size overheads are therefore upper bounds, and the 7040-bit penalty may
-shrink or vanish [A; neither leaner form was measured]. S+sel+bits and S+sel are within each other's
-run-to-run spread, and S+sel's proofs are slightly smaller (Theorem 5: selector booleanity is not
-needed). Soundness [E]: the repository's forgery examples and the forged cell traces sent to the
-prover get the baseline's verdict, and so do 2,520 random cell forgeries with the adversary choosing
-0/1 selector values; forged selectors sent to the prover (all zero, flipped, and a non-Boolean +1/−1
-pair), which have no baseline counterpart, are refused, and non-Boolean selectors in general are
-covered by Theorem 5. At the polynomial level Sudoku's constraint accepts 23 to 25 of its 30 cell
-forgeries in the baseline and the prototype alike; its lookups are what refuse such forgeries, as
-the two forged Sudoku traces sent to the prover show, while those 23 to 25 were checked at the
-polynomial level only. The only test failures are exact-shape or wire-version assertions and the GT
-face's display of selector rows (Appendix A).
+*Timing model.* At a fixed length we model prove time as T ≈ a + b·(d + 2)·ops, with d the largest
+constraint degree (d + 2 is the degree of Zinc+'s constraint sumcheck) and ops the program length.
+Fitted on our measurements of B and S+sel+bits (env P), the model predicts the other settings within
+5.5% from 1,024 to 8,192 rows, and the constraint term is 57% to 68% of B's time. On the register
+recurrence selectors cut (d + 2)·ops from 4,024 to 1,044 and the split cuts it to 2,205. Packing cuts
+it only to 3,440, because the program is a tree without shared subexpressions and expanding products
+multiplies its length (16x to 20x on the doubling kernels, where packing was 1.67x to 2.88x slower
+than B). We attribute the growth of the gain with length to this term, which scales with the rows,
+while commitments, openings and lookups dominate at 8 to 16 rows.
 
-**Table 3.** Degree and width on Zinc+ [E].
+*Selector columns.* At the 7040-bit tier, where selectors made proving slower than B (Table 2), each
+0/1 selector column is committed at full width, about 89 KB of proof per column. The prototype gives
+every branch of a disjunction its own selector and keeps the constraint Σ_j s_j = s_above, with
+s_above the enclosing selector or 1 at the top level, so a k-way disjunction costs k columns (we
+counted 3 on the register recurrences, 4 on the 7040-bit statement and 11 on Sudoku). Theorem 5 needs
+only k − 1, and in a member disjunction the presence cell can serve as a selector: in·(in − 1) = 0
+and in·e = 0 for each atom e of the one live clause, or clause selectors summing to in when several
+clauses are live. It follows that the measured column and proof-size overheads are upper bounds, and
+the 7040-bit penalty may shrink or vanish; we measured neither leaner form. S+sel+bits and S+sel are
+within each other's run-to-run spread, and S+sel's proofs are slightly smaller; by Theorem 5,
+selector booleanity is not needed.
+
+*Soundness checks.* The repository's forgery examples and the forged cell traces we sent to the
+prover got the baseline's verdict, and so did 2,520 random cell forgeries with the adversary choosing
+0/1 selector values. Forged selectors sent to the prover (all zero, flipped, and a non-Boolean +1/−1
+pair), which have no baseline counterpart, were refused, and non-Boolean selectors in general are
+covered by Theorem 5. At the polynomial level Sudoku's constraint accepted 23 to 25 of its 30 cell
+forgeries in the baseline and the prototype alike. Its lookups are what refuse such forgeries, as the
+two forged Sudoku traces sent to the prover show, while those 23 to 25 were checked at the polynomial
+level only. The only test failures under the variants were exact-shape or wire-version assertions and
+the display of selector rows in zkFOL's Glamorous Toolkit (GT) face (Appendix A).
+
+Table 3 reports the cost of degree and width on Zinc+, measured outside the prototype.
+
+**Table 3.** Degree and width on Zinc+, measured in the environments of the last column.
 
 | measurement | result | env |
 |---|---|---|
@@ -380,40 +476,58 @@ face's display of selector rows (Appendix A).
 | one column at 2^12 rows under zkFOL's code parameters | commit: 768-bit 50x and 7040-bit 1,578x an i64 column; 7040-bit opens 37x slower, proof 15.9x | M-zkfol |
 | 8 naturals per row: binary_poly words under booleanity against zkFOL's 4 × 8-bit limbs under Word(8) | binary proofs 2.2x (2^11 rows) and 2.7x (2^13) larger; proving 1.7x to 2.0x slower in zkFOL's setting (checked encoder, combined lane), 1.1x to 2.0x over all variants | Z |
 
-Zinc+'s showcase as reported by its paper (ePrint 2026/855, abstract; not reproduced here): 7 SHA-256
-compressions followed by the multi-scalar multiplication part of an ECDSA verification, 40.6 ms
-prove, 7.0 ms verify, 198 KB, on a MacBook Air M4 without zero-knowledge.
+For Zinc+'s showcase, 7 SHA-256 compressions followed by the multi-scalar multiplication part of an
+ECDSA verification, the Zinc+ paper reports 40.6 ms to prove, 7.0 ms to verify and 198 KB of proof on
+a MacBook Air M4 without zero-knowledge (ePrint 2026/855, abstract). We did not reproduce these
+figures.
 
-### 3.6 What not to do
+### 3.6 Limits
 
-- Do not pin a projecting prime for zkFOL statements (Section 3.1).
-- Do not move natural numbers to binary_poly columns for their range checks alone; that measured
-  slower and larger (Table 3). binary_poly words pay where a statement has bitwise structure (XOR,
-  AND, rotations), which Integer SNARKs Figure 1 does not have.
-- Do not drop squares inside a clause without selectors, CNF or packing (Section 3.4).
-- Do not adopt packing on Zinc+ before the program can share subexpressions.
+These encodings have four limits.
 
-## 4. Route B: fixed prime fields (Plonky3 or Stwo style backends)
+- *Pinned primes.* Route A depends on a projecting prime drawn from the transcript. Pinning it for
+  zkFOL statements voids the sum-of-squares conjunction once atom values can reach about √p (Section
+  3.1).
+- *Range checks in binary_poly columns.* Moving natural numbers to binary_poly columns for their
+  range checks alone made proving slower and proofs larger in our measurements (Table 3). binary_poly
+  words pay where a statement has bitwise structure (XOR, AND, rotations), which Integer SNARKs
+  Figure 1 does not have.
+- *Squares inside a clause.* The sum-of-squares conjunction needs these squares, unless selectors,
+  CNF or packing take its place (Section 3.4).
+- *Packing on Zinc+.* While the program cannot share subexpressions, expanding products multiplies
+  its length, so packing gains little on the register recurrence (Table 1) and loses on the doubling
+  kernels (Section 3.5).
+
+## 4. Route B: fixed prime fields
+
+This section compiles the logic to a prime field that is fixed in advance, for backends in the style
+of Plonky3 or Stwo.
 
 ### 4.1 The compilation and its theorem
 
-The F_p compilation A_p^enc(φ, R; w, l), for w-bit cells and length l [A]: cells are committed
-columns range-checked to w bits; X is a preprocessed index column; a pointer read C_iC_j(X) is a
-committed column r_ij with the tuple lookup (C_j(x), r_ij(x)) ∈ {(y, C_i(y)) : y ∈ [1, l]}, which
-also discharges Integer SNARKs' pointer range checks (Definition 20(2)); atoms are t − t′;
-disjunction is a product; conjunction is separate constraints at the top level and, under a
-disjunction, the challenge form, selectors (φ in DNF), the is-zero bit form, or a norm or packing
-form with f irreducible modulo p; reify keeps its Figure 3 value; a range check t < C_i becomes
-C_i − t − 1, bit-decomposed or looked up.
+We compile a judgement (φ, R), with w-bit cells and length l, to an AIR over F_p that we write
+A_p^enc(φ, R; w, l), where enc is the encoding chosen for conjunction under a disjunction.
 
-**Cond(p).** (C1) 2^w ≤ p; (C2) l < p; (C3) for every atom t = t′ outside reify, p > max(L, U), where
-[−L, U] is the interval of ⟨t⟩ − ⟨t′⟩ by interval arithmetic over the syntax tree (reify through its
-Figure 3 bound); (C4) p ≥ 2^(w_R) + L_R for each range check whose difference lies in [−L_R, U_R],
-w_R the bit length of U_R. Appendix C.1 gives the intervals and two conditions for other encodings.
+- Cells are committed columns range-checked to w bits, and X is a preprocessed index column.
+- A pointer read C_iC_j(X) is a committed column r_ij with the tuple lookup
+  (C_j(x), r_ij(x)) ∈ {(y, C_i(y)) : y ∈ [1, l]}, which also discharges Integer SNARKs' pointer
+  range checks (Definition 20(2)).
+- Atoms are t − t′, and disjunction is a product.
+- Conjunction becomes separate constraints at the top level. Under a disjunction it takes the
+  challenge form, selectors (φ in DNF), the is-zero bit form, or a norm or packing form with f
+  irreducible modulo p.
+- reify keeps its Figure 3 value.
+- A range check t < C_i becomes C_i − t − 1, bit-decomposed or looked up.
 
-**Theorem 6 (soundness and completeness over F_p).** [A; each lemma brute-forced on small
-parameters; end to end on four judgements, w ≤ 4, primes below 140 (260)] Let (φ, R) be a
-range-checked judgement in Integer SNARKs Figure 1 syntax and assume Cond(p).
+**Cond(p).** We write Cond(p) for the following four conditions. (C1) 2^w ≤ p. (C2) l < p. (C3) For
+every atom t = t′ outside reify, p > max(L, U), where [−L, U] is the interval of ⟨t⟩ − ⟨t′⟩ by
+interval arithmetic over the syntax tree (reify through its Figure 3 bound). (C4)
+p ≥ 2^(w_R) + L_R for each range check whose difference lies in [−L_R, U_R], w_R being the bit
+length of U_R. Appendix C.1 gives the intervals and two conditions for other encodings.
+
+**Theorem 6 (soundness and completeness over F_p).** Let (φ, R) be a range-checked judgement in
+Integer SNARKs Figure 1 syntax and assume Cond(p).
+
 1. (Completeness) For every interpretation ς with entries in [0, 2^w) and length l, if C ⊨_ς φ; R,
    then A_p^enc(φ, R; w, l) has a satisfying assignment with main columns ς(C) mod p (in the
    challenge form, for every value of the challenges).
@@ -421,23 +535,34 @@ range-checked judgement in Integer SNARKs Figure 1 syntax and assume Cond(p).
    V(φ)(x; Λ) = 0 as a polynomial identity) has main columns ς′(C) mod p for a unique w-bounded ς′
    of length l with C ⊨_ς′ φ; R.
 
-*Proof sketch.* By (C1) each main column lifts uniquely to [0, 2^w); by (C1) and (C2) the lookup
-forces in-range pointers and honest reads; reduction commutes with terms; by (C3) an atom vanishes
-modulo p iff it holds over Z; by (C4) the range checks hold over Z; the encoding is exact on atom
-values (Theorem 5, Proposition 2, the challenge identity); Integer SNARKs Theorem 19 concludes. ∎ On
-the power function, factorial, Fibonacci and a reify example, F_p satisfiability matched integer
-validity at every tested prime above the bound, and a decider enumerating every auxiliary witness
-agreed on 49,680 cases [E].
+*Status.* Argued, with a proof sketch below; each lemma was checked by brute force on small
+parameters, and the theorem was checked by computer end to end on four judgements, with w ≤ 4 and
+primes below 140 (below 260 for w = 4).
 
-The theorem covers Figure 1 syntax. zkFOL's emitted UAIR adds index pins, limb spellings, slack rows
-and plain-mode reads, each needing the same treatment (its 32-bit natural needs p > 2^33 once guards
-are counted, its 64-bit mod comparisons p > 2^65), and the AIR range-checks every main cell, which
-zkFOL does today only for natural cells. The protocol error is a sum of Schwartz-Zippel terms over a
-challenge field of about 2^128 elements (Appendix C.9), and LogUp is exact iff N < p, with N the
-number of looked-up entries in one LogUp identity, counted with multiplicity over its batched columns
-(not the table size).
+*Proof sketch.* By (C1) each main column lifts uniquely to [0, 2^w). By (C1) and (C2) the lookup
+forces in-range pointers and honest reads. Reduction commutes with terms. By (C3) an atom vanishes
+modulo p iff it holds over Z, and by (C4) the range checks hold over Z. The encoding is exact on
+atom values (Theorem 5, Proposition 2, the challenge identity), and Integer SNARKs Theorem 19 gives
+the result. ∎
+
+On the power function, factorial, Fibonacci and a reify example, we found that F_p satisfiability
+matched integer validity at every tested prime above the bound, and a decider enumerating every
+auxiliary witness agreed on 49,680 cases.
+
+Theorem 6 covers Figure 1 syntax. The UAIR that zkFOL emits adds index pins, limb spellings, slack
+rows and plain-mode reads, and each needs the same treatment: zkFOL's 32-bit natural needs p > 2^33
+once guards are counted, and its 64-bit mod comparisons need p > 2^65. The AIR also range-checks
+every main cell, which zkFOL currently does only for natural cells.
+
+The protocol error is a sum of Schwartz-Zippel terms over a challenge field of about 2^128 elements
+(Appendix C.9). LogUp is exact iff N < p, with N the number of looked-up entries in one LogUp
+identity, counted with multiplicity over its batched columns (not the table size).
 
 ### 4.2 Fields
+
+The following table gives, for each field, p mod 4 and the least non-residue, the largest cell width
+w for the power function, both field-native and with Figure 2 verbatim, and the widest limb for 2-,
+4- and 8-limb products. We checked its entries, and the statements after it, by computer.
 
 | field | p | p mod 4 (least non-residue) | power function, largest w: field-native | largest w: Figure 2 verbatim | widest limb for 2 / 4 / 8-limb products |
 |---|---|---|---:|---:|---|
@@ -447,16 +572,19 @@ number of looked-up entries in one LogUp identity, counted with multiplicity ove
 | Mersenne31 | 2^31 − 1 | 3 (3) | 15 | 7 | 15 / 14 / 14 |
 | secp256k1 base field | 2^256 − 2^32 − 977 | 3 (3) | 128 | 64 | 127 / 127 / 126 |
 
-[E] For p ≡ 3 mod 4 the sum of two squares is anisotropic, so a two-atom Figure 2 conjunction
-survives there; three squares never do. Below the bound, values become range-checked limbs with
-carries, and a limb product is exact iff no column sum reaches p (two 2-bit limbs: unsound for every
-prime up to 23, exact at 29).
+For p ≡ 3 mod 4 the sum of two squares is anisotropic, so a two-atom Figure 2 conjunction survives
+there; three squares never do. Below the bound of (C3), values become range-checked limbs with
+carries, and a limb product is exact iff no column sum reaches p. With two 2-bit limbs, for example,
+it is unsound for every prime up to 23 and exact at 29.
 
 ### 4.3 The power function, compiled
 
-Integer SNARKs Appendix D: φ_pow = (pow2 = 0 ∧ pow3 = 1) ∨ (pow1 = pow1(pow4) ∧
-pow2 = pow2(pow4) + 1 ∧ pow3 = pow1·pow3(pow4)), with pow4 a pointer. Columns c1, ..., c4 and reads
-r1, r2, r3 through (c4, r1, r2, r3) ∈ {(y, c1(y), c2(y), c3(y))}. Then [A; E]:
+We illustrate the compilation on the power function of Integer SNARKs Appendix D:
+φ_pow = (pow2 = 0 ∧ pow3 = 1) ∨ (pow1 = pow1(pow4) ∧ pow2 = pow2(pow4) + 1 ∧
+pow3 = pow1·pow3(pow4)), with pow4 a pointer. We commit columns c1, ..., c4 and reads r1, r2, r3
+through the lookup (c4, r1, r2, r3) ∈ {(y, c1(y), c2(y), c3(y))}. The encodings then give the
+following constraints, which we also checked by computer:
+
 - selectors: s·c2 = 0, s(c3 − 1) = 0, (1 − s)(c1 − r1) = 0, (1 − s)(c2 − r2 − 1) = 0,
   (1 − s)(c3 − c1r3) = 0, which is five constraints of degree 3 and one column;
 - challenge form: (c2 + λ(c3 − 1))·((c1 − r1) + λ(c2 − r2 − 1) + λ²(c3 − c1r3)) = 0, one constraint
@@ -464,129 +592,175 @@ r1, r2, r3 through (c4, r1, r2, r3) ∈ {(y, c1(y), c2(y), c3(y))}. Then [A; E]:
 - packing in F_{p^3} with a cubic irreducible modulo p: three constraints of degree 3;
 - Integer SNARKs Figure 2: one constraint of degree 6.
 
-Cond(p) is 2^w ≤ p, l < p and p > (2^w − 1)², and the lookup discharges the pointer's range check.
+Here Cond(p) is 2^w ≤ p, l < p and p > (2^w − 1)², and the lookup discharges the pointer's range
+check.
 
-### 4.4 What fails below the bound
+### 4.4 Tightness below the bound
 
-[E] The bound is tight wherever its extreme is attained: the largest primes accepting false power
-tables are 7, 47, 223, 953 and 3,967 for w = 2 to 6, just below (2^w − 1)² (at w = 3, 7·7 ≡ 2 mod
-47); none was found up to twice the bound [E], and none exists above it by the no-wraparound lemma
-[A]. LogUp at N = p accepts p copies of a value outside the table; with l ≥ p the index column
-aliases; one challenge shared across AND-levels accepts ((a ∧ b) ∨ c) ∧ d at (0, 1, 1, p − 1); and
-zkFOL's forged remainder (Section 2.2) passes over BabyBear and Mersenne31 but not over Goldilocks.
+We checked by computer that the bound of (C3) is tight wherever its extreme is attained: the largest
+primes accepting false power tables are 7, 47, 223, 953 and 3,967 for w = 2 to 6, just below (2^w −
+1)² (at w = 3, 7·7 ≡ 2 mod 47). A search up to twice the bound found no larger one, and none exists
+above the bound by the no-wraparound lemma, the step of Theorem 6's proof sketch that uses (C3).
 
-## 5. Route C: binary fields (Binius style backends)
+We also checked the following failures by computer. LogUp at N = p accepts p copies of a value
+outside the table. With l ≥ p the index column aliases. One challenge shared across AND-levels
+accepts ((a ∧ b) ∨ c) ∧ d at (0, 1, 1, p − 1). Finally, zkFOL's forged remainder (Section 2.2)
+passes over BabyBear and Mersenne31 but not over Goldilocks.
 
-**Theorem 7 (tower conjunction).** [A; E] In the Wiedemann tower T_0 = F_2,
+## 5. Route C: binary fields
+
+This section compiles the logic to binary fields, for backends in the style of Binius.
+
+**Theorem 7 (tower conjunction).** In the Wiedemann tower T_0 = F_2,
 T_{i+1} = T_i[X_i]/(X_i² + X_{i−1}X_i + 1) with X_{−1} = 1, and with atom values in T_L, set
 
 $$V(\varphi\wedge\psi)=V(\varphi)+X_h\,V(\psi)\in T_{h+1},\qquad V(\varphi\vee\psi)=V(\varphi)\cdot V(\psi),$$
 
 where h is the larger level of the two operands, at which the product is also taken. Then
-V(φ)(x) = 0 iff x ⊨ φ, with no witness and no randomness. *Proof.* {1, X_h} is a basis of T_{h+1}
-over T_h, and each T_h is a field. ∎ The level rule matters: using the left operand's generator
-accepts a ∧ (b ∧ c) at (1, X_0, 1) [E].
+V(φ)(x) = 0 iff x ⊨ φ, with no witness and no randomness.
+
+*Status.* Proof below; also checked by computer on small cases.
+
+*Proof.* {1, X_h} is a basis of T_{h+1} over T_h, and each T_h is a field. ∎
+
+The level rule matters: we checked by computer that using the left operand's generator instead
+accepts a ∧ (b ∧ c) at (1, X_0, 1).
 
 In the tower basis a + X_h·b concatenates bit strings, so conjunction is free and disjunction
-multiplies in the larger field: a k-way disjunction of m-atom conjunctions is m equations of degree k
-over T_L (CNF needs m^k), and the field doubles per conjunction nested under a disjunction. A finite
-field has no transcendental element to serve as 2024/954 Remark 6.1.1's indeterminate, but the
-tower supplies an algebraic one at every level; a random r ∈ GF(2^128) in its place gives the random
-form, with error at most D_Z(φ)/|K| per row [E]. Negation is one inverse witness, ¬φ iff
-∃w. 1 + V(φ)·w = 0, in place of the witness-free indicator 1 + a^(|K|−1) behind 2024/954 footnote 37
-(the footnote says degree n; for a field of n elements the least degree is n − 1) [E].
+multiplies in the larger field. A k-way disjunction of m-atom conjunctions is then m equations of
+degree k over T_L (CNF needs m^k), and the field doubles per conjunction nested under a disjunction.
+A finite field has no transcendental element to serve as the indeterminate of 2024/954 Remark 6.1.1,
+but the tower supplies an algebraic one at every level. A random r ∈ GF(2^128) in its place gives
+the random form, with error at most D_Z(φ)/|K| per row, a bound that we checked by computer over
+GF(2^8) (Appendix C.10).
 
-**Integers are the cost** [S, E]. XOR, rotations and equality are linear; addition and subtraction
-modulo 2^W take one committed carry or borrow word; multiplication is schoolbook (about W(W − 1)
-carry bits) or Binius64's IntMul in the exponent of GF(2^128)*, which needs a parity condition;
-ranges [0, 2^W) are free. Mod-2^W arithmetic is faithful only while every atom difference stays
-below 2^W. LogUp is unsound in characteristic 2, where multiplicities count modulo 2; grand products
-with integer exponents remain sound. Appendix C.10 has the gadgets and counterexamples.
+Negation takes one inverse witness: ¬φ iff ∃w. 1 + V(φ)·w = 0. It replaces the witness-free
+indicator 1 + a^(|K|−1) behind 2024/954 footnote 37. The footnote says degree n; we checked by
+computer that for a field of n elements the least degree is n − 1.
 
-**Theorem 8 (binary-field compilation BF_W).** [A; E] Let W satisfy (H_W): |⟨t⟩ − ⟨t′⟩| < 2^W for
-every atom (inside reify too), every range-check term in [−2^(W−1), 2^(W−1)), and w < W. For
-range-checked (φ, R) and cells in [0, 2^w), the judgement is valid iff BF_W(φ, R) is satisfiable with
-the cell words fixed to the cells' binary expansions. Terms are W-bit words computed by mod-2^W
+**Integer arithmetic** carries the cost of this route. XOR, rotations and equality are linear.
+Addition and subtraction modulo 2^W take one committed carry or borrow word. Multiplication is
+schoolbook (about W(W − 1) carry bits) or Binius64's IntMul in the exponent of GF(2^128)*, which
+needs a parity condition. Ranges [0, 2^W) are free. Arithmetic modulo 2^W is faithful only while
+every atom difference stays below 2^W. LogUp is unsound in characteristic 2, where multiplicities
+count modulo 2, while grand products with integer exponents remain sound. These statements rest on
+the Binius64 Blueprint and on our own computer checks; Appendix C.10 gives the gadgets and
+counterexamples.
+
+**Theorem 8 (binary-field compilation BF_W).** Let W satisfy (H_W): |⟨t⟩ − ⟨t′⟩| < 2^W for every
+atom (inside reify too), every range-check term in [−2^(W−1), 2^(W−1)), and w < W. For range-checked
+(φ, R) and cells in [0, 2^w), the judgement is valid iff BF_W(φ, R) is satisfiable with the cell
+words fixed to the cells' binary expansions. In BF_W, terms are W-bit words computed by mod-2^W
 gadgets, atoms are pack(t ⊕ t′), conjunction is the tower (or selectors, or the random form),
-disjunction the product, and range checks are signed comparators and borrow chains. The equivalence
-is exact in the tower and selector forms; in the random form a false statement passes for at most a
-(μ + D_Z(φ))/|K| fraction of the challenges. On the power function: 0 mismatches over 262,656
-exhaustive and 60,000 random tables, and z3 with every auxiliary word free agrees on 440 of 440 [E].
+disjunction is the product, and range checks are signed comparators and borrow chains. The
+equivalence is exact in the tower and selector forms; in the random form a false statement passes
+for at most a (μ + D_Z(φ))/|K| fraction of the challenges.
 
-**The trade.** Characteristic 2 makes the logic cheaper (no squares, free conjunction) and the
-integer arithmetic dearer (each + costs W committed bits, each × O(W²) bits or a GKR
+*Status.* Argued; checked by computer on the power function.
+
+On the power function we found 0 mismatches over 262,656 exhaustive and 60,000 random tables, and
+z3, with every auxiliary word free, agreed on 440 of 440 instances.
+
+**The trade-off.** Characteristic 2 makes the logic cheaper (no squares, free conjunction) and the
+integer arithmetic dearer (each + costs W committed bits, and each × costs O(W²) bits or a GKR
 exponentiation). Binius64's own guidance prices XOR, NOT, rotations and constants as negligible,
 AND, OR and select at one constraint, addition and comparison at one to two, and multiplication at
-roughly 4 or 5 [S]. For zkFOL's integer recurrences this route costs more than Route A; it pays for
-bitwise statements such as hashes (costs per construct in Appendix C.6).
+roughly 4 or 5. We argue that for zkFOL's integer recurrences this route costs more than Route A,
+and that it pays off for bitwise statements such as hashes. Appendix C.6 gives the costs per
+construct.
 
-## 6. Where this sits in the literature
+## 6. Related work
 
 LFKN and Shamir arithmetise over the integers, then reduce modulo a prime too large to wrap (LFKN
 take p in (N!, 2N!)) or a random one ("a random prime will do", in Arora and Barak's presentation of
-Shamir); Zinc+'s transcript prime is this move. Grädel and Tannen (arXiv:1712.01980, 2017) give the
-semiring semantics and the Fundamental Property used in Section 2.1 (PODS 2007 is Green,
-Karvounarakis and Tannen's "Provenance semirings"). Zaratan (ePrint 2024/1548, PKC 2026), Zinc
-(2025/316, CRYPTO 2025), Zinc+ (2026/855) and Limber (2026/1635) prove integer relations over a prime
-chosen after commitment; Limber does so over any field PCS, small fields included. BitZ (2026/2141)
-commits the bits of integer coefficients over a binary field and proves the claims over a random
-prime field, with range checks "essentially for free" (abstract): it is the published route closest
-to integers at binary-field commitment cost, and it keeps zkFOL's semantics. Binius (2023/1784),
-FRI-Binius (2024/504) and the Binius64 Blueprint are the toolkit of Section 5, and Papamanthou,
-Tamassia and Triandopoulos (CRYPTO 2011) certify set intersection as a gcd by divisibility and a
-Bezout identity. No other compositional arithmetisation of full first-order logic into finite-field
-constraints was found; the nearest systems handle Datalog (Circuitree) or SQL (PoneglyphDB, ZKSQL)
-[S, A; the searches were limited].
+Shamir). Zinc+'s transcript prime is this move. Grädel and Tannen (arXiv:1712.01980, 2017) give the
+semiring semantics and the Fundamental Property that we use in Section 2.1; the earlier "Provenance
+semirings" (PODS 2007) is by Green, Karvounarakis and Tannen.
 
-**2024/954 Remark 6.1.1(1), realised.** *gcd*: [φ ∧ φ′] = gcd([φ], [φ′]) is exact at every point of
-every extension (Bezout); a certificate g, u, v, a, b with P = gu, Q = gv, aP + bQ = g holds exactly
-for associates of the gcd (five committed polynomials, three identities at a random point, error at
-most 3(deg P + deg Q)/|K|) [A, E], which is the Papamanthou-Tamassia-Triandopoulos technique.
-*Random indeterminates Z, Z′*: exact with one challenge per AND-level (Section 2.3), algebraic as the
-tower generator (Theorem 7) or as packing (Proposition 2), and supplied by Zinc+'s constraint fold
-for top-level conjuncts. Footnote 37's complement becomes one inverse witness.
+Zaratan (ePrint 2024/1548, PKC 2026), Zinc (2025/316, CRYPTO 2025), Zinc+ (2026/855) and Limber
+(2026/1635) prove integer relations over a prime chosen after commitment; Limber does so over any
+field PCS, small fields included. BitZ (2026/2141) commits the bits of integer coefficients over a
+binary field and proves the claims over a random prime field, with range checks "essentially for
+free" (abstract). We regard it as the published route closest to integers at binary-field commitment
+cost, and it keeps zkFOL's semantics.
 
-## 7. Recommended next steps
+Binius (2023/1784), FRI-Binius (2024/504) and the Binius64 Blueprint are the toolkit of Section 5.
+Papamanthou, Tamassia and Triandopoulos (CRYPTO 2011) certify set intersection as a gcd by
+divisibility and a Bezout identity.
 
-Ranked by expected gain against effort.
+We found no other compositional arithmetisation of full first-order logic into finite-field
+constraints, though our searches were limited. The nearest systems handle Datalog (Circuitree) or
+SQL (PoneglyphDB, ZKSQL).
 
-1. **Adopt the split with clause selectors and no booleanity at the i64 tier.** [E, env P] Gain:
-   0.48x to 0.57x prove time on the 1,024- to 8,192-row recurrence and 0.70x to 0.85x on the 16- and
-   128-row recurrences, with proofs 4% to 15% larger (with one selector column per branch, Section
-   3.5). Effort: small; the prototype patch exists (Appendix A). No wire-format change is needed,
-   but verifiers must run the multi-root interpreter, since 0.7.0 refuses a program that leaves
-   more than one root [S]. Examples asserting exact shapes (degree 4, 107 ops, 6 and 11 columns)
-   should assert relations, and the GT face must display selector rows ({:sel, n}).
-2. **Choose the shape by cell tier, provisionally.** [E, A] Selectors at i64, the split alone at the
-   768-bit and 7040-bit tiers, pending the k − 1 and presence-as-selector measurements: re-measure
-   the 7040-bit tier, and the 768-bit tier (not yet run), with k − 1 selectors per k-way disjunction
-   and with the presence cell as its own selector (Section 3.5) before fixing the policy.
-   Committing 0/1 columns narrow would remove the wide-tier penalty but needs mixed-width int
-   columns [A].
-3. **Keep cells narrow.** [E] Width is the largest single lever (Table 3); prefer reduced forms where
-   the meaning allows (the doubling rewrite's mod-m kernel keeps every cell below m).
-4. **Let the program share subexpressions** (a dup or let operation, or a DAG), then re-measure
-   packing and the selector-packing hybrid; a product of k branches of m atoms would then cost about
-   k·m² multiplications [A].
-5. **Settle a statement-version policy**, an open design decision for the project, before carrying
-   protocol bit columns; the prototype's version 3 is a sketch. Re-measure pointer-bit booleanity on
-   long composed-read traces [E, A].
-6. **State the integrality hypothesis per statement**: find the statements whose Q-models are
-   N-models, and range-check the remaining cells [A].
-7. **In the papers**: Theorem 1 (five resources, asymmetry for disjunction); Proposition 2
-   (packing as the meaning of conjunction, Figure 2 as a norm); Theorem 6 as the F_p counterpart of
-   Corollary 28; Theorem 8. Theorem 6 is a composition of lemmas proved on paper and brute-forced on
-   small parameters, so a Lean or Coq proof would remove the remaining [A] labels [A].
-8. **Witness generation for long traces.** [E; the log was not kept] AL, zkFOL's witness generator,
-   exceeded its 256M-word heap at 16,000 iterations of the register recurrence, which caps the trace
-   lengths that can be benchmarked.
-9. **Routes B and C when a specific backend is wanted.** [A] The theorems and parameters are ready
-   for Integer SNARKs Figure 1 syntax; zkFOL's extra constructs and its 64-bit comparisons
-   (p > 2^65) still need the same treatment. Among the common small fields only Goldilocks hosts
-   zkFOL's 32-bit naturals with a field-native encoding.
-10. **binary_poly words only with bitwise term formers** (XOR, AND, rotations on words), where
-    Zinc+'s SHA-256 gadgets apply, subject to Section 3.6 and to measurement in zkFOL's own
-    commitment configuration [E, A].
+**Realising 2024/954 Remark 6.1.1(1).** Both conjunctions that this remark suggests can be realised.
+
+*gcd.* Setting [φ ∧ φ′] = gcd([φ], [φ′]) is exact at every point of every extension (Bezout). We
+argue, and have checked by computer, that for P = [φ] and Q = [φ′] a certificate g, u, v, a, b with
+P = gu, Q = gv, aP + bQ = g holds exactly for associates of the gcd. It takes five committed
+polynomials and three identities at a random point, and we argue that its error is at most
+3(deg P + deg Q)/|K|. This is the Papamanthou-Tamassia-Triandopoulos technique.
+
+*Random indeterminates Z, Z′.* This form is exact with one challenge per AND-level (Section 2.3). It
+becomes algebraic as the tower generator (Theorem 7) or as packing (Proposition 2), and Zinc+'s
+constraint fold supplies it for top-level conjuncts. The complement of 2024/954 footnote 37 becomes
+one inverse witness.
+
+## 7. Future work
+
+The results above suggest the following directions. Appendix E collects the details that concern
+only zkFOL's implementation.
+
+**The constraint shape at the i64 tier.** At the i64 tier, the split with clause selectors and no
+booleanity could replace the shape zkFOL emits today. With one selector column per branch (Section
+3.5), we measured 0.48x to 0.57x of the baseline's prove time on the 1,024- to 8,192-row recurrence
+and 0.70x to 0.85x on the 16- and 128-row recurrences, with proofs 4% to 15% larger over the
+i64-tier statements of Table 2 (env P). The prototype exists as a patch (Appendix A).
+
+**The shape by cell tier.** We favour, provisionally, selectors at the i64 tier and the split alone
+at the 768-bit and 7040-bit tiers. Table 2 supports this at the i64 and 7040-bit tiers; at the
+768-bit tier, where we have not yet run these shapes, we argue it. The choice awaits measurements
+with k − 1 selectors per k-way disjunction and with the presence cell as its own selector (Section
+3.5), at the 7040-bit tier again and at the 768-bit tier. We argue that committing 0/1 columns
+narrow would remove the wide-tier penalty, but this needs mixed-width int columns.
+
+**Narrow cells.** Width is the largest single lever we measured (Table 3). Reduced forms, used
+wherever the meaning allows them, would keep cells narrow, as the doubling rewrite's mod-m kernel
+does: it keeps every cell below m.
+
+**Shared subexpressions.** The program zkFOL emits could share subexpressions, through a dup or let
+operation or a DAG. We argue that a product of k branches of m atoms would then cost about k·m²
+multiplications. Packing would need to be re-measured in that setting, and the selector-packing
+hybrid, which we have not timed, measured.
+
+**Protocol booleanity for pointer bits.** Pointer-bit booleanity (Section 3.4(c)) remains to be
+re-measured on long traces with composed reads. Appendix E discusses the statement versions that
+protocol bit columns need.
+
+**Integrality per statement.** By the argument of Section 3.1, the integrality hypothesis could be
+stated per statement: one would find the statements whose Q-models are N-models and range-check the
+remaining cells. Which statements these are is open (Section 8, question 1).
+
+**Integer SNARKs, 2024/954 and formal proofs.** Four results could be integrated into the theory of
+Integer SNARKs and 2024/954: Theorem 1 (five resources, asymmetry for disjunction); Proposition 2
+(packing as the meaning of conjunction, Figure 2 as a norm); Theorem 6, as the F_p counterpart of
+Integer SNARKs Corollary 28; and Theorem 8. Theorem 6 is a composition of lemmas proved on paper and
+brute-forced on small parameters, so a Lean or Coq proof would replace the arguments that remain.
+
+**Witness generation for long traces.** Longer traces need witness generation beyond its present
+limit. AL, zkFOL's witness generator, exceeded its 256M-word heap at 16,000 iterations of the
+register recurrence, which caps the trace lengths that can be benchmarked (we did not keep the log
+of that run).
+
+**Backends for Routes B and C.** The theorems and parameters of both routes cover Integer SNARKs
+Figure 1 syntax, and either route could be carried to a specific backend. zkFOL's extra constructs
+and its 64-bit comparisons (p > 2^65) still need the same treatment. It follows from Section 4 that,
+among the common small fields, only Goldilocks hosts zkFOL's 32-bit naturals with a field-native
+encoding.
+
+**Bitwise term formers.** Our measurements and arguments favour binary_poly words only together with
+bitwise term formers (XOR, AND, rotations on words), where Zinc+'s SHA-256 gadgets apply. This
+direction is subject to the limits of Section 3.6 and to measurement in zkFOL's own commitment
+configuration.
 
 ## 8. Open questions
 
@@ -594,24 +768,29 @@ Ranked by expected gain against effort.
    forced for the rest?
 2. Is there a closed form for the least prime admitting an exact degree-1 conjunction on a box (11,
    against 17, the least prime above the Kronecker bound 13, for B = 1 and k = 3)?
-3. Encoding choice as optimisation (Integer SNARKs Remark 33), using prove time ≈ a + b(d + 2)·ops
-   plus a per-tier column cost.
-4. reify in field-native encodings: reifying bits instead of Figure 3 values changes its meaning and
-   needs its own soundness statement.
-5. The univariate route of 2024/954 over F_p beyond len ≤ p: on a multiplicative subgroup the pointer
-   range check ptr^n = 1 has degree n (log2 n squaring columns bring it to degree 2).
-6. Proposition 3 against the Zinc+ paper's own rational-extraction theorem, which could not be read
-   here.
-7. Not yet measured: composed reads on long traces, 2^16 rows and more, the 768-bit tier, and
-   whether linear constraints in an (X − a) ideal (equal to "= 0" on int cells) would reach Zinc+'s
-   MLE-first lane for linear constraints.
-8. Theorems 6 and 8 on a judgement with reify and a range check with a negative constant.
+3. Can the choice of encoding be treated as an optimisation problem (Integer SNARKs Remark 33),
+   using prove time ≈ a + b(d + 2)·ops plus a per-tier column cost?
+4. How should reify be treated in field-native encodings? Reifying bits instead of Figure 3 values
+   changes its meaning and needs its own soundness statement.
+5. How does the univariate route of 2024/954 extend over F_p beyond len ≤ p? On a multiplicative
+   subgroup the pointer range check ptr^n = 1 has degree n (log2 n squaring columns bring it to
+   degree 2).
+6. How does Proposition 3 compare with the Zinc+ paper's own rational-extraction theorem, which we
+   were not able to read?
+7. How do composed reads on long traces, traces of 2^16 rows and more, and zkFOL statements at the
+   768-bit tier perform, and would linear constraints in an (X − a) ideal (equal to "= 0" on int
+   cells) reach Zinc+'s MLE-first lane for linear constraints? We have not yet measured any of
+   these.
+8. Do computer checks confirm Theorems 6 and 8 on a judgement with reify and a range check with a
+   negative constant?
 
 ---
 
-## Appendix A. Evidence index
+---
 
-**Environments.** All timings ran on one shared KVM guest: Intel Xeon @ 2.30 GHz (family 6, model
+## Appendix A. Experimental setup and evidence
+
+**Environments.** We ran all timings on one shared KVM guest: Intel Xeon @ 2.30 GHz (family 6, model
 167), 4 vCPUs, one thread per core, AVX-512, 15.7 GiB RAM, Ubuntu 24.04.5, Linux 6.18.44. Other jobs
 ran at the same time, so absolute times are upper bounds and ratios within one run are the figures
 to compare.
@@ -624,15 +803,17 @@ to compare.
 | M-bench | column-family costs under Zinc+'s own bench code | external harness on Zinc+ 9d28f3f; rustc 1.97.0 (LLVM 22.1.6); features simd parallel unchecked; -C target-cpu=native; lto true, codegen-units 1; IPRS over F65537, inverse rate 4, 147 openings (commitment alone) or 150 (end to end), flat single-row matrices, overflow checks off; end to end: K witness columns of one family under one trivially true constraint, with the bench's fixed projecting prime; 4 threads, or 1 where marked; min and median of 3 to 5 | 2 to 9 |
 | M-zkfol | the same harness under zkFOL's code parameters | build as in M-bench; zkFOL's polynomial-commitment code (IPRS over F7340033, inverse rate 8, 100 openings, overflow checks on, zkFOL's row length); commitment alone (commit, open and verify one column); 4 threads; min and median of 3 to 5 | 2 to 9 |
 
-Non-timing checks used Python 3.11.18 (standard library; z3-solver 5.5.0 and sympy 1.14.0 where
-noted), run at nice 19. Prototype setting names: B = `[]`, S = P1 `[:split]`, S+sel = P13
-`[:split, :selectors]`, S+sel+bits = P123 `[:split, :bits, :selectors]`, S+pack = P1K
-`[:split, :packed]`. Statement names: `fib_regs_89`, `fib_doubled_mod_10000`, `regs_mod_1000` (sweep:
-`regs_mod_4000`, `regs_mod_8000`), `sudoku_9x9`, `hopped_64`, `fib_doubled_10000`.
+We ran the checks other than timings on Python 3.11.18 (standard library; z3-solver 5.5.0 and sympy
+1.14.0 where noted), at nice 19. The prototype's settings are B = `[]`, S = P1 `[:split]`, S+sel =
+P13 `[:split, :selectors]`, S+sel+bits = P123 `[:split, :bits, :selectors]` and S+pack = P1K
+`[:split, :packed]`. The statement names are `fib_regs_89`, `fib_doubled_mod_10000`, `regs_mod_1000`
+(sweep: `regs_mod_4000`, `regs_mod_8000`), `sudoku_9x9`, `hopped_64` and `fib_doubled_10000`.
 
-Paths that follow "Zinc+" or "zkFOL" are in those repositories, with Zinc+ lines at ad21f9e and
-zkFOL lines at 0.7.0 (738a0a3) unless marked. All other paths are relative to the study's working
-files (scripts, logs and the prototype patch), available from the zkFOL maintainers on request.
+**Evidence.** Paths that follow "Zinc+" or "zkFOL" are in those repositories, with Zinc+ lines at
+ad21f9e and zkFOL lines at 0.7.0 (738a0a3) unless marked. All other paths are relative to our
+working files (scripts, logs and the prototype patch), which are available from the zkFOL
+maintainers on request. In the table below, E marks a claim we checked by computation or
+measurement, S a claim we read in a source, and A a claim we argue in this paper.
 
 | claim | label | evidence | env |
 |---|---|---|---|
@@ -679,8 +860,8 @@ files (scripts, logs and the prototype patch), available from the zkFOL maintain
 
 ## Appendix B. Bibliography
 
-Entries verified in this research against a primary record (`stage2/bib/REPORT.md` in the study's
-working files), except the one marked partly verified.
+We verified the entries below against primary records (`stage2/bib/REPORT.md` in our working files),
+except the one marked partly verified.
 
 *The zkFOL papers*
 - M. J. Gabbay. Arithmetisation of computation via polynomial semantics for first-order logic.
@@ -762,37 +943,46 @@ working files), except the one marked partly verified.
 
 ## Appendix C. Side conditions and parameter tables
 
-**C.1 Cond(p)** (Route B). (C1) 2^w ≤ p. (C2) l < p. (C3) p > max(L, U) for every atom outside reify,
-with [−L, U] the interval of ⟨t⟩ − ⟨t′⟩ given by I(q) = [q, q], I(cell) = I(read) = [0, 2^w − 1],
-I(X) = [1, l], I(len) = [l, l], endpoint sums for +, the extreme endpoint products for ×, and
-I(reify φ) = [0, B(φ)] with B(t = t′) the largest square on I(t − t′), B(φ ∧ ψ) = B(φ) + B(ψ),
-B(φ ∨ ψ) = B(φ)·B(ψ). (C4) p ≥ 2^(w_R) + L_R per range check, w_R the number of bits its difference
-is decomposed into; the check is complete iff U_R < 2^(w_R), and the bit length of U_R, the least such
-w_R, is the width used here. (C5) Figure 2 verbatim: p exceeds the sum of the Figure 3 bounds of the
-conjuncts of every AND-chain outside reify. (C6) Bits summed as in Integer SNARKs' Slogan 2: p
-exceeds the length of every AND-chain (a sum of n falsity bits is zero iff all are, exactly when
-n < p).
+**C.1 Cond(p)** (Route B). Theorem 6 assumes (C1) to (C4); (C5) and (C6) are for other encodings.
 
-**C.2 (H_W)** (Route C). |⟨t⟩ − ⟨t′⟩| < 2^W for every atom, reify included; every range-check term in
-[−2^(W−1), 2^(W−1)); w < W. Interval arithmetic gives one W for all interpretations at once.
+- (C1) 2^w ≤ p.
+- (C2) l < p.
+- (C3) p > max(L, U) for every atom outside reify, where [−L, U] is the interval of ⟨t⟩ − ⟨t′⟩ given
+  by I(q) = [q, q] for a constant q, I(cell) = I(read) = [0, 2^w − 1], I(X) = [1, l],
+  I(len) = [l, l], endpoint sums for +, the extreme endpoint products for ×, and
+  I(reify φ) = [0, B(φ)], with B(t = t′) the largest square on I(t − t′), B(φ ∧ ψ) = B(φ) + B(ψ) and
+  B(φ ∨ ψ) = B(φ)·B(ψ).
+- (C4) p ≥ 2^(w_R) + L_R for each range check, where [−L_R, U_R] is the interval of its difference and
+  w_R is the number of bits into which that difference is decomposed. The check is complete iff
+  U_R < 2^(w_R). We use the bit length of U_R, which is the least such w_R.
+- (C5) For Figure 2 verbatim, p exceeds the sum of the Figure 3 bounds of the conjuncts of every
+  AND-chain outside reify.
+- (C6) For bits summed as in Integer SNARKs' Slogan 2, p exceeds the length of every AND-chain: a sum
+  of n falsity bits is zero iff all of them are, exactly when n < p.
 
-**C.3 Faithfulness conditions.** [E] Bit decomposition is a range check iff 2^w ≤ p (void if
-2^w > p). The vanishing product Π_{j≤B}(v − j) is a range check iff B < p. The tuple lookup forces
-honest reads and in-range pointers iff l < p and 2^w ≤ p (table restricted to active rows), and
-compressing a tuple by a + βb errs for at most |T| values of β. A bit-indexed multilinear read needs
-Boolean address bits: one non-Boolean bit reaches any target value. LogUp: N < p as in Section 4.1;
-in characteristic 2 use grand products. Zinc+'s rational booleanity: if |a|, |b| ≤ H and
-a/b ∈ {0, 1} modulo q, then a/b ∈ {0, 1} once q > 2H, which is tight.
+**C.2 (H_W)** (Route C). Theorem 8 assumes that |⟨t⟩ − ⟨t′⟩| < 2^W for every atom, including atoms
+inside reify, that every range-check term lies in [−2^(W−1), 2^(W−1)), and that w < W. Interval
+arithmetic gives one W for all interpretations at once.
 
-**C.4 Tightness of the power function's bound** (largest prime accepting a false table, field-native
-encodings; searched up to twice the bound [E], none above it by the no-wraparound lemma [A]):
+**C.3 Faithfulness conditions.** We checked the conditions in this paragraph by computer. Bit
+decomposition is a range check iff 2^w ≤ p (it is void if 2^w > p). The vanishing product
+Π_{j≤B}(v − j) is a range check iff B < p. The tuple lookup forces honest reads and in-range pointers
+iff l < p and 2^w ≤ p (with the table restricted to active rows), and compressing a tuple by a + βb
+errs for at most |T| values of β. A bit-indexed multilinear read needs Boolean address bits, since one
+non-Boolean bit reaches any target value. LogUp needs N < p, as in Section 4.1; in characteristic 2 we
+use grand products instead. For Zinc+'s booleanity over rational cells, if |a|, |b| ≤ H and
+a/b ∈ {0, 1} modulo q, then a/b ∈ {0, 1} once q > 2H, and this bound is tight.
+
+**C.4 Tightness of the power function's bound.** For each cell width w we give the largest prime at
+which the field-native encodings accept a false table. We searched by computer up to twice the bound;
+above the bound there is no such prime, by the no-wraparound lemma.
 
 | w | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|
 | bound (2^w − 1)² | 9 | 49 | 225 | 961 | 3,969 |
 | largest false-acceptance prime | 7 | 47 | 223 | 953 | 3,967 |
 
-**C.5 Route B cost per construct** [A]:
+**C.5 Route B cost per construct.** We argue that the constructs of Route B cost as follows.
 
 | construct | committed columns | degree | constraints | lookups | challenges | error term |
 |---|---|---|---|---|---|---|
@@ -811,7 +1001,8 @@ encodings; searched up to twice the bound [E], none above it by the no-wraparoun
 | range check t < C_i | w_R bits, or 1 column with a lookup | 2, or deg t | w_R + 1, or 1 | 0, or 1 | 0, or α | 0, or LogUp |
 | limb product (n limbs) | carries | 2 | 2n column equations | range checks on limbs and carries | 0 | 0 |
 
-**C.6 Route C cost per construct** (W-bit words, per row) [A]:
+**C.6 Route C cost per construct** (W-bit words, per row). We argue that the constructs of Route C
+cost as follows.
 
 | construct | committed per row | constraints | degree | notes |
 |---|---|---|---|---|
@@ -830,67 +1021,77 @@ encodings; searched up to twice the bound [E], none above it by the no-wraparoun
 | 0 < C_j | 1 inverse | 1 | 2 | |
 | lookup | multiplicity bits | grand product | | not LogUp |
 
-**C.7 Binary polynomials in Z[X]** [E]. A product of d cells of 32 bits has X-degree at most 31d and
-largest coefficient 32, 768, 21,856, 628,160 and 18,463,136 for d = 2 to 6; one Z[X] product carries
-the integer product at X = 2 and the carry-less product modulo 2. Zinc+'s projecting prime has 128,
-192 (above 100-bit security) or 256 bits; zkFOL uses 256.
+**C.7 Binary polynomials in Z[X].** We checked by computer that a product of d cells of 32 bits has
+X-degree at most 31d and largest coefficient 32, 768, 21,856, 628,160 and 18,463,136 for d = 2 to 6,
+and that one Z[X] product carries the integer product at X = 2 and the carry-less product modulo 2.
+Zinc+'s projecting prime has 128, 192 (above 100-bit security) or 256 bits; zkFOL uses 256.
 
-**C.8 The SK example** (Integer SNARKs Appendix D's SK reduction: five disjuncts of 1, 2, 1, 4 and 5
-atoms, with clause degrees 4, 8, 1, 2 and 1) [E, A]. Figure 2 is one constraint of degree 32; CNF
-40 constraints of degree 16; the challenge identity 9 constraints of degree 16; packing 5
-constraints of degree 16 with no column; selectors 13 constraints of degree 9 with 4 columns; the
-best two-group hybrid ({Kred, Id, Par, Tran} packed, {Sred} alone) 7 constraints of degree 9 with one
-column. The degrees come from the calculus of Section 2.4 (Figure 2: twice the sum of the clause
-degrees; packing: the sum; selectors: one more than the maximum), which matched every polynomial
-that was expanded; the SK polynomial itself was too large to expand.
+**C.8 The SK example.** The SK reduction of Integer SNARKs Appendix D has five disjuncts of 1, 2, 1, 4
+and 5 atoms, with clause degrees 4, 8, 1, 2 and 1. Figure 2 is one constraint of degree 32; CNF is 40
+constraints of degree 16; the challenge identity is 9 constraints of degree 16; packing is 5
+constraints of degree 16 with no column; selectors are 13 constraints of degree 9 with 4 columns; and
+the best two-group hybrid ({Kred, Id, Par, Tran} packed, {Sred} alone) is 7 constraints of degree 9
+with one column. We take the degrees from the calculus of Section 2.4: twice the sum of the clause
+degrees for Figure 2, the sum for packing, and one more than the maximum for selectors. The calculus
+matched every polynomial that we expanded by computer; the SK polynomial itself was too large to
+expand.
 
-**C.9 Protocol error of Route B** [A]. With K the challenge field (|K| ≥ 2^λ, an extension field for
-31-bit primes), m constraints, μ = ⌈log2 l⌉, d the largest constraint degree and n_ptr pointer rows,
+**C.9 Protocol error of Route B.** Let K be the challenge field (|K| ≥ 2^λ, an extension field for
+31-bit primes), m the number of constraints, μ = ⌈log2 l⌉, d the largest constraint degree and n_ptr
+the number of pointer rows. We argue that the protocol error satisfies
 
 $$\varepsilon\le\frac{D_Z(\varphi)}{|K|}+\frac{m-1}{|K|}+\frac{\mu}{|K|}+\frac{\mu(d+1)}{|K|}+\sum\varepsilon_{\mathrm{LogUp}}+\frac{n_{\mathrm{ptr}}\,l}{|K|}+\varepsilon_{\mathrm{PCS}},$$
 
 where D_Z(φ) is the total degree of the predicate in the conjunction challenges (0 for the selector,
-bit and norm forms) and ε_LogUp ≤ 2(N + |T|)/|K| + ε_GKR per instance, valid only when N < p (N as
-in Section 4.1; the "iff" ranges over all witnesses and assumes the table is not all of F_p; in
-31-bit fields one instance must stay below about 2^31 looked-up entries, so 2^26 rows of 32 batched
-columns already needs splitting). D_Z depends on how challenges are allocated: one challenge per
-AND-level, used as powers, gives the power function D_Z = 3, and the false-acceptance fraction
-reaches 3/p; a fresh linear challenge per binary AND node gives 2. Sharing one challenge across
-AND-levels is unsound. Challenges must be drawn after every column they constrain is committed, and
-Booleanising a value that depends on a challenge needs a second commitment round. Measured for the
-conjunction term (power function, l = 2, w = 2, D_Z = 2): worst exact acceptance 0.1736 at p = 11
-against D_Z/p = 0.1818 [E].
+bit and norm forms) and ε_LogUp ≤ 2(N + |T|)/|K| + ε_GKR per instance, valid only when N < p. Here N
+is as in Section 4.1, and the equivalence stated there (LogUp is exact iff N < p) ranges over all
+witnesses and assumes that the table is not all of F_p. In 31-bit fields one instance must stay below
+about 2^31 looked-up entries, so 2^26 rows of 32 batched columns already need splitting.
 
-**C.10 Characteristic-2 gadgets and counterexamples** [S, E].
-- Addition modulo 2^W (Binius64 Blueprint, Appendix A, p. 55): commit a carry word c_out, put
-  c_in = c_out shifted left by one, and impose (x ⊕ c_in) ∧ (y ⊕ c_in) = c_in ⊕ c_out and
-  z = x ⊕ y ⊕ c_in. Bitwise this says c_i = maj(x_i, y_i, c_(i−1)), so the carry word is unique
-  (checked for all pairs at W = 8). Subtraction puts ¬x in place of x; comparison reads the final
-  borrow.
-- Multiplication: schoolbook with W − 1 adders (unique carries, exhaustive at W = 4), about 992
-  carry bits at W = 32 and 4,032 at W = 64; or Binius64's IntMul, which checks a·b = 2^64·hi + lo
-  as (g^a)^b = (g^(2^64))^hi·g^lo in GF(2^128)*, valid modulo the group order 2^128 − 1, plus the
-  parity condition a·b ≡ lo (mod 2) for the one residue the group cannot see (Blueprint pp. 20-21).
-  Scaled down, the identity alone admits 31 spurious (hi, lo) in GF(2^8) with 4-bit words and 511
-  in GF(2^16) with 8-bit words, all with a·b = 0 and hi = lo = all ones; the parity condition
+D_Z depends on how the challenges are allocated. One challenge per AND-level, used as powers, gives
+the power function D_Z = 3, and the false-acceptance fraction reaches 3/p; a fresh linear challenge
+per binary AND node gives D_Z = 2. Sharing one challenge across AND-levels is unsound. Challenges must
+be drawn after every column they constrain is committed, and Booleanising a value that depends on a
+challenge needs a second commitment round. We checked the conjunction term by computer on the power
+function (l = 2, w = 2, D_Z = 2): the worst exact acceptance is 0.1736 at p = 11, against
+D_Z/p = 0.1818.
+
+**C.10 Characteristic-2 gadgets and counterexamples.** We take the cited gadgets from their sources,
+and we checked the gadgets and the counterexamples by computer at the sizes given, IntMul only in
+its scaled-down form.
+
+- *Addition modulo 2^W* (Binius64 Blueprint, Appendix A, p. 55). The prover commits a carry word
+  c_out, c_in is c_out shifted left by one, and the constraints are
+  (x ⊕ c_in) ∧ (y ⊕ c_in) = c_in ⊕ c_out and z = x ⊕ y ⊕ c_in. Bitwise they say
+  c_i = maj(x_i, y_i, c_(i−1)), so the carry word is unique, which we checked for all pairs at W = 8.
+  Subtraction puts ¬x in place of x, and comparison reads the final borrow.
+- *Multiplication.* The schoolbook method uses W − 1 adders, whose carries are unique (checked
+  exhaustively at W = 4), with about 992 carry bits at W = 32 and 4,032 at W = 64. The alternative
+  is Binius64's IntMul, which checks a·b = 2^64·hi + lo as (g^a)^b = (g^(2^64))^hi·g^lo in
+  GF(2^128)*, valid modulo the group order 2^128 − 1, together with the parity condition a·b ≡ lo
+  (mod 2) for the one residue that the group cannot see (Blueprint pp. 20 to 21). Scaled down, the
+  identity alone admits a spurious (hi, lo) for 31 operand pairs in GF(2^8) with 4-bit words and for
+  511 in GF(2^16) with 8-bit words, all with a·b = 0 and hi = lo = all ones; the parity condition
   removes them.
-- Faithful wraparound: a term computed by mod-2^W gadgets equals ⟨t⟩ mod 2^W, and an atom is
+- *Faithful wraparound.* A term computed by mod-2^W gadgets equals ⟨t⟩ mod 2^W, and an atom is
   faithful iff |⟨t⟩ − ⟨t′⟩| < 2^W. Without the bound a mod-8 power function accepts 11,870 of the
-  35,080 invalid tables among 60,000 random tables (6·6 = 36 stored as 4).
-- LogUp: over GF(2^8) with table {0, ..., 15}, the lookups (200, 200) with multiplicity 0 satisfy
+  35,080 invalid tables among 60,000 random tables (6·6 = 36 is stored as 4).
+- *LogUp.* Over GF(2^8) with table {0, ..., 15}, the lookups (200, 200) with multiplicity 0 satisfy
   the identity for all 239 admissible challenges, since multiplicities count modulo 2. The grand
   product Π_i(α + a_i) = Π_t(α + T_t)^(m_t) with integer exponents is sound in every characteristic
   (error at most max(n, Σ_t m_t)/|K|), and so is Plookup.
-- Random conjunction for (e_1 ∧ e_2) ∨ (e_3 ∧ e_4) over GF(2^8), against the bound 2/256: with two
+- *Random conjunction.* For (e_1 ∧ e_2) ∨ (e_3 ∧ e_4) over GF(2^8) the bound is 2/256. With two
   challenges the worst false-acceptance fraction is 511/65,536 = 0.00780; with one challenge it is
   exactly 2/256, so the bound is tight.
-- The power function per row: 4w cell bits, three read words, w carry bits for the successor, a
-  full-width product (about 2w(w − 1) carry bits, 1,984 at w = 32, or one IntMul), five atoms as
-  XORs, one equation over T_8 (four of degree 2 over T_6), and one inverse and one borrow chain for
-  the pointer bounds. Conjunction as XOR in a single field accepts 16 (l = 1), 2,226 (l = 2) and
-  2,666 (random) invalid power tables; BF_W accepts none.
+- *The power function, per row.* It takes 4w cell bits, three read words, w carry bits for the
+  successor, a full-width product (about 2w(w − 1) carry bits, 1,984 at w = 32, or one IntMul), five
+  atoms as XORs, one equation over T_8 (four of degree 2 over T_6), and one inverse and one borrow
+  chain for the pointer bounds. Conjunction as XOR in a single field accepts 16 (l = 1), 2,226 (l = 2)
+  and 2,666 (random) invalid power tables; BF_W accepts none.
 
 ## Appendix D. Glossary
+
+This appendix explains the Zinc+ and zkFOL terms used in the paper.
 
 **Zinc+ terms.**
 
@@ -905,8 +1106,8 @@ against D_Z/p = 0.1818 [E].
   e(a) = 0, the integer reading at a = 2; with (X^W − a) it is reduction modulo X^W − a, so (X^32 − 1)
   makes multiplication by X a rotation. `assert_zero` is the zero ideal: every coefficient vanishes.
 - **Projecting prime q**: the prime that reduces integer data to F_q, drawn from the transcript after
-  the commitments, so the prover cannot choose it; a *fixed* projecting prime is an option zkFOL must
-  not use.
+  the commitments, so the prover cannot choose it; a *fixed* projecting prime is an option that
+  Section 3.1 rules out for zkFOL.
 - **ψ_α projection**: evaluation of X at a random α ∈ F_q, turning polynomial claims into field claims.
 - **Ideal check**: the step that combines all rows with weights eq(r, ·) at a random point r and tests
   each constraint's combined value against its ideal. The *MLE-first lane* is a faster form for linear
@@ -954,6 +1155,23 @@ against D_Z/p = 0.1818 [E].
 - **Plain and Composed reads**: a UAIR with no pointer read is Plain, its reads being shifts, ties
   to fixed cells, or reads aimed at an address and spelled with committed columns; a UAIR with
   pointer reads C_iC_j(X) is Composed, and hands them to Zinc+'s pointer query, with address bits
-  kept Boolean by (b² − b)² inside the polynomial (on zkFOL main also a row back; Section 3.3).
+  kept Boolean by (b² − b)² inside the polynomial (on zkFOL's main branch also a row back; Section
+  3.3).
 - **GT and the GT face**: Glamorous Toolkit, the live environment that displays zkFOL's statements;
   the face (zkFOL `lib/zkfol/face.ex`) shapes a statement's rows for those views.
+
+## Appendix E. Implementation notes for zkFOL
+
+These notes concern zkFOL's implementation of the constraint shape of Section 3.4.
+
+**Wire format and verifiers.** The split with clause selectors, without booleanity, needs no
+wire-format change. Verifiers must run the multi-root interpreter, however, since zkFOL 0.7.0
+refuses a program that leaves more than one root (zkFOL
+`native/zkfol_zinc_plus/src/runtime.rs:235-237`).
+
+**Examples and views.** It would be better for examples that assert exact shapes (degree 4, 107 ops,
+6 and 11 columns) to assert relations, and the Glamorous Toolkit (GT) face would have to display
+selector rows ({:sel, n}).
+
+**Statement versions.** A statement-version policy is an open design decision for zkFOL, and it has
+to be settled before protocol bit columns are carried. The prototype's version 3 is a sketch.

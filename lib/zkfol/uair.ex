@@ -560,7 +560,8 @@ defmodule Zkfol.Uair do
         Ast.conj([branch | pins])
       end)
 
-    ties = for {{:tie, {i, c}}, row} <- rows, do: {i, c, row}
+    # In the order of the leaves: a statement lists its ties, and a map past 32 has no order.
+    ties = for {:tie, {i, c}} = leaf <- leaves, do: {i, c, rows[leaf]}
     {pred, witness, ties}
   end
 
@@ -638,7 +639,7 @@ defmodule Zkfol.Uair do
   defp twinned(pred, witness, public, touched) do
     claimed = Enum.filter(public, &(&1 in touched))
     {witness, twins} = rowed(witness, claimed, &Interpretation.at(witness, &1, &2))
-    bonds = for {i, twin} <- twins, do: Ast.eq(Ast.cell(twin), Ast.cell(i))
+    bonds = for {i, twin} <- Enum.sort(twins), do: Ast.eq(Ast.cell(twin), Ast.cell(i))
 
     {Ast.conj([pred | bonds]), witness, Enum.map(public, &Map.get(twins, &1, &1))}
   end
@@ -819,7 +820,9 @@ defmodule Zkfol.Uair do
   @spec selected([{[integer()], [[cell()]]}], %{row() => non_neg_integer()}, pos_integer()) ::
           [ZincPlus.Selected.t()]
   defp selected(tables, cols, len) do
-    for {values, selections} <- Enum.group_by(tables, &elem(&1, 0), &elem(&1, 1)) do
+    groups = Enum.group_by(tables, &elem(&1, 0), &elem(&1, 1))
+
+    for {values, selections} <- Enum.sort(groups) do
       {columns, selections} = slotted(Enum.concat(selections), cols, len)
       %ZincPlus.Selected{columns: columns, values: values, selections: selections}
     end

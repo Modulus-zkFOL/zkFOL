@@ -252,6 +252,22 @@ defmodule Examples.EUair do
     uair
   end
 
+  @doc """
+  A box commits to the bytes of its rule, so what they list stands in an order of the rule's own.
+  Forty reads at fixed columns are tied in the order of the cells they name, on every run.
+  """
+  @spec ties_stand_in_order() :: Uair.t()
+  example ties_stand_in_order do
+    reads = for x <- 1..40, do: Ast.at(1, :x, 0, x)
+    pred = Ast.eq(Ast.cell(2), Enum.reduce(reads, &Ast.add(&2, &1)))
+
+    {:ok, uair} =
+      Uair.emit(pred, Interpretation.new([Enum.to_list(1..40), List.duplicate(820, 40)]))
+
+    assert Enum.map(uair.point_ties, & &1.row) == Enum.to_list(39..0//-1)
+    uair
+  end
+
   @doc "A full trace reserves padding: the backend's exempt final row is never an actual cell."
   @spec the_exempt_row_is_padding() :: Uair.t()
   example the_exempt_row_is_padding do

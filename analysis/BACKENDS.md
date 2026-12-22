@@ -2,6 +2,12 @@
 
 Backend study, 21 December 2026
 
+*Since this study, Plonky3 has joined the repository as a second prover
+(`native/zkfol_plonky3`), over Goldilocks and KoalaBear, in the P13 shape, with every column's bound
+in the statement. A private proof's bounds come from the program and not from the witness, as
+Section 4.1 asks. Zinc+ is still the default, and the testnet still uses it. What follows is the
+study as it was made, on its own prototype.*
+
 This study asks which maintained provers could carry zkFOL at Zinc+'s speed or better, soundly, and
 ideally with zero knowledge. It ran nine real zkFOL statements, from 8 to 8,192 rows, on Plonky3,
 Stwo and halo2 beside Zinc+ on one machine, aimed 765 forged proofs at them, and ends in a
@@ -653,9 +659,9 @@ Q].
 
 ### 5.1 Changes, with effort
 
-zkFOL main now meets item 3 for pointer bounds (Section 3.6); none of the other changes has been
-made. Effort figures are argued [A] from the three prototype reports (Section 9 of each, working
-files) and assume engineers who know zkFOL.
+When this study was made, zkFOL main met item 3 for pointer bounds (Section 3.6), and none of the
+other changes had been made. Effort figures are argued [A] from the three prototype reports
+(Section 9 of each, working files) and assume engineers who know zkFOL.
 
 | # | change | why | applies to | effort |
 |---|---|---|---|---|

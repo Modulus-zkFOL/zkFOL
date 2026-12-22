@@ -224,9 +224,10 @@ defmodule Zkfol.Face do
   @spec pcs() :: ZincPlus.pcs_params()
   def pcs, do: ZincPlus.pcs_params()
 
-  @spec origin_text(pos_integer() | :x | :ones) :: String.t()
+  @spec origin_text(Uair.row()) :: String.t()
   defp origin_text(:x), do: "x"
   defp origin_text(:ones), do: "ones"
+  defp origin_text({:selector, n}), do: "s#{n}"
   defp origin_text(row), do: "C#{row}"
 
   @doc "I am the AL program the act ran, on the run's own branch; nil where none is alive."
@@ -439,7 +440,7 @@ defmodule Zkfol.Face do
   defp mode_feed(%Uair.Composed{reads: reads}), do: reads
   defp mode_feed(_plain), do: []
 
-  @spec kinds([pos_integer() | :x | :ones], [map()], [tuple()], [tuple()]) :: [atom()]
+  @spec kinds([Uair.row()], [map()], [tuple()], [tuple()]) :: [atom()]
   defp kinds(rows, reads, shifts, limbs) do
     bit = reads |> Enum.flat_map(& &1.bit_rows) |> MapSet.new()
     result = MapSet.new(reads, & &1.result_row)

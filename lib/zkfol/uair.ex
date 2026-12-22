@@ -11,10 +11,18 @@ defmodule Zkfol.Uair do
   alias Zkfol.Semantics
   alias Zkfol.Uair.Composed
   alias Zkfol.Uair.Plain
+  alias Zkfol.Uair.Split
   alias Zkfol.ZincPlus
 
   @typedoc "A UAIR is plain, or is a Section 4 lowering."
   @type mode :: Plain.t() | Composed.t()
+
+  @typedoc """
+  How the program states the predicate. `:summed` is Figure 2's one polynomial: what Zinc+
+  proves and a box commits to. `:split` is `Zkfol.Uair.Split`'s polynomial per conjunct with a
+  selector per branch: what a prover over a field takes.
+  """
+  @type shape :: :summed | :split
 
   @typedoc "One composed read: where the address bits live and where the dereference lands."
   @type read :: %{
@@ -27,8 +35,8 @@ defmodule Zkfol.Uair do
   @typedoc "A cell of the trace: its row and its column."
   @type cell :: {pos_integer(), pos_integer()}
 
-  @typedoc "A row of the committed columns: a witness row, the column index, or the ones."
-  @type row :: pos_integer() | :x | :ones
+  @typedoc "A row of the committed columns: a witness row, the index, the ones or a selector."
+  @type row :: pos_integer() | :x | :ones | Split.selector()
 
   @typedoc """
   What a read is to the program: a shift back, a pointer through a row, a tie to a cell
@@ -43,7 +51,7 @@ defmodule Zkfol.Uair do
   @typedoc """
   One op of the program. `up c` pushes column c at the row; `down i` pushes the column
   of the i-th shift, that shift's rows on; `const` pushes; `add` and `mul` pop two and
-  push.
+  push. What the program leaves on the stack are its roots, each a constraint.
   """
   @type op ::
           {:up, non_neg_integer()}
@@ -69,6 +77,7 @@ defmodule Zkfol.Uair do
     field(:degree, non_neg_integer())
     field(:columns, [[integer()]])
     field(:mode, mode(), default: %Plain{})
+    field(:shape, shape(), default: :summed)
     field(:rows, [row()], default: [])
     # A bounded column and the columns of its limbs.
     field(:limbs, [{non_neg_integer(), [non_neg_integer()]}], default: [])
@@ -91,12 +100,12 @@ defmodule Zkfol.Uair do
   def num_vars(%__MODULE__{len: len}), do: num_vars(len)
   def num_vars(len) when is_integer(len), do: max(length(Integer.digits(len, 2)), 3)
 
-  @doc "I run the program at one row of the cube."
-  @spec evaluate(t(), non_neg_integer()) :: integer()
+  @doc "I run the program at one row of the cube: the value of each root, in program order."
+  @spec evaluate(t(), non_neg_integer()) :: [integer()]
   def evaluate(uair = %__MODULE__{program: program}, row) do
     program
     |> Enum.reduce([], &step(&1, &2, uair, row))
-    |> hd()
+    |> Enum.reverse()
   end
 
   @spec step(op(), [integer()], t(), non_neg_integer()) :: [integer()]
@@ -115,14 +124,23 @@ defmodule Zkfol.Uair do
   defp cell(%__MODULE__{columns: columns}, col, row),
     do: columns |> Enum.at(col) |> Enum.at(row, 0)
 
-  @doc "I hold when the program is zero at every row of the cube but the exempt last."
+  @doc "I hold when every root is zero at every row of the cube but the exempt last."
   @spec holds?(t()) :: boolean()
   def holds?(uair = %__MODULE__{}) do
-    Enum.all?(0..((1 <<< num_vars(uair)) - 2), &(evaluate(uair, &1) == 0))
+    Enum.all?(0..((1 <<< num_vars(uair)) - 2), fn row ->
+      Enum.all?(evaluate(uair, row), &(&1 == 0))
+    end)
   end
 
+  @doc "I hold that `uair` states its predicate in the shape its taker proves."
+  @spec shaped(t(), shape()) :: :ok | {:error, Refusal.t()}
+  def shaped(%__MODULE__{shape: shape}, shape), do: :ok
+
+  def shaped(%__MODULE__{shape: shape}, takes),
+    do: {:error, {:shape_not_taken, %{shape: shape, takes: takes}}}
+
   @doc """
-  I translate a statement into what Zinc+ proves: the witness as committed columns with
+  I translate a statement into what a prover takes: the witness as committed columns with
   the claimed rows first, the program over them, and the lookups. The witness grows a
   row for every term the program cannot read directly.
 
@@ -133,12 +151,21 @@ defmodule Zkfol.Uair do
   sized to, because sizing to it hands whoever holds the witness the choice of which
   statement was proved. `nil` takes the witness's own length, which is what a prover
   answering to nobody wants.
+
+  `shape` is how the program states the predicate, summed for Zinc+ and split for a prover
+  over a field. The split shape reads the same rows and owes the same lookups, and lays its
+  selectors after every other column. A claim opens its whole row in the summed shape, and in
+  the split one no more than the cell it claims, as a column that holds nothing else.
   """
-  @spec emit(Ast.pred(), Interpretation.t(), [Interpretation.claim()], pos_integer() | nil) ::
-          {:ok, t()} | {:error, Refusal.t()}
-  def emit(pred, witness, claims \\ [], declared \\ nil) do
+  @spec emit(
+          Ast.pred(),
+          Interpretation.t(),
+          [Interpretation.claim()],
+          pos_integer() | nil,
+          shape()
+        ) :: {:ok, t()} | {:error, Refusal.t()}
+  def emit(pred, witness, claims \\ [], declared \\ nil, shape \\ :summed) do
     len = Interpretation.len(witness)
-    public = for {_name, i, _c} <- claims, uniq: true, do: i
 
     with :ok <- stands(witness, declared),
          :ok <- claimed(claims, witness),
@@ -151,19 +178,25 @@ defmodule Zkfol.Uair do
          {:ok, pairs} <- pairs(obligations, len),
          {:ok, witness} <- filled(witness, tables, claims),
          {pred, witness, ties} = named_cells(stripped(pred), witness),
+         {witness, claims, ties} = told(witness, claims, ties, shape),
+         public = for({_name, i, _c} <- claims, uniq: true, do: i),
          pointed = Enum.flat_map(Ast.pointer_derefs(pred), &Tuple.to_list/1),
          {pred, witness, laid_public} = twinned(pred, witness, public, pointed ++ named),
          {:ok, pred, witness, lowering} <- Composed.lower(pred, witness, num_vars(len)),
          bounded = naturals(obligations) ++ lowering.bounded,
          {pred, witness, limbs} = limbed(pred, witness, bounded),
-         poly = polynomial(pred, len),
+         {polys, choices} = polynomials(pred, len, shape),
          unread =
            named ++ Enum.map(lowering.reads, & &1.value_row) ++ Enum.map(ties, &elem(&1, 0)),
-         rows = layout(poly, laid_public, unread),
-         cols = rows |> Enum.with_index() |> Map.new(),
-         shifts = shifts(poly, cols),
-         program = ops(poly, cols, shifts),
+         rows = layout(polys, laid_public, unread),
          columns = columns(witness, rows),
+         {selectors, laid} =
+           choices |> Split.selectors(Map.new(Enum.zip(rows, columns)), len) |> Enum.unzip(),
+         rows = rows ++ selectors,
+         columns = columns ++ laid,
+         cols = rows |> Enum.with_index() |> Map.new(),
+         shifts = shifts(polys, cols),
+         program = Enum.flat_map(polys, &ops(&1, cols, shifts)),
          :ok <- ZincPlus.fits(columns),
          :ok <- ZincPlus.constants_fit(program) do
       public_rows = Map.new(Enum.zip(public, laid_public))
@@ -176,9 +209,10 @@ defmodule Zkfol.Uair do
          claims: claims,
          shifts: shifts,
          program: program,
-         degree: Ast.degree(pred),
+         degree: degree(pred, polys, shape),
          columns: columns,
          mode: Composed.emitted(lowering, cols),
+         shape: shape,
          rows: rows,
          limbs: for({row, rows} <- limbs, do: {cols[row], Enum.map(rows, &cols[&1])}),
          selected_lookups: selected(tables, cols, len),
@@ -357,6 +391,22 @@ defmodule Zkfol.Uair do
 
     ties = for {{:tie, {i, c}}, row} <- rows, do: {i, c, row}
     {pred, witness, ties}
+  end
+
+  # A public column is public whole, and a claim is one cell of a row whose others may be the
+  # steps to it. So the split shape gives each cell claimed a row that holds it throughout and
+  # nothing else, tied to the cell. The summed one opens the row, as a box commits to it.
+  @spec told(Interpretation.t(), [Interpretation.claim()], [tie], shape()) ::
+          {Interpretation.t(), [Interpretation.claim()], [tie]}
+        when tie: {pos_integer(), pos_integer(), pos_integer()}
+  defp told(witness, claims, ties, :summed), do: {witness, claims, ties}
+
+  defp told(witness, claims, ties, :split) do
+    cells = for {_name, i, c} <- claims, uniq: true, do: {i, c}
+    {witness, rows} = rowed(witness, cells, fn {i, c}, _x -> Interpretation.at(witness, i, c) end)
+
+    {witness, for({name, i, c} <- claims, do: {name, rows[{i, c}], c}),
+     ties ++ for({i, c} <- cells, do: {i, c, rows[{i, c}]})}
   end
 
   @spec held(kind(), Interpretation.t(), pos_integer(), pos_integer()) :: integer()
@@ -629,21 +679,39 @@ defmodule Zkfol.Uair do
 
   # The backend has no column index, so X is a committed column, and the pins are what
   # keep it equal to the index and `ones` equal to 1.
-  @spec polynomial(Ast.pred(), pos_integer()) :: Ast.ep()
-  defp polynomial(pred, len) do
-    poly =
-      pred
-      |> Ast.arithmetize()
-      |> Ast.postwalk(fn
-        :x -> Ast.cell(:x)
-        :len -> len
-        node -> node
-      end)
+  @spec polynomials(Ast.pred(), pos_integer(), shape()) :: {[Ast.ep()], [Split.choice()]}
+  defp polynomials(pred, len, :summed) do
+    poly = pred |> Ast.arithmetize() |> indexed(len)
 
-    if Enum.any?([:x, :ones], &(&1 in Ast.reads(poly))),
-      do: Ast.add(poly, Ast.arithmetize(pinned(len))),
-      else: poly
+    if pins?(poly),
+      do: {[Ast.add(poly, Ast.arithmetize(pinned(len)))], []},
+      else: {[poly], []}
   end
+
+  defp polynomials(pred, len, :split) do
+    {polys, choices} = Split.polynomials(pred)
+    polys = Enum.map(polys, &indexed(&1, len))
+
+    if Enum.any?(polys, &pins?/1),
+      do: {polys ++ elem(Split.polynomials(pinned(len)), 0), choices},
+      else: {polys, choices}
+  end
+
+  @spec indexed(Ast.ep(), pos_integer()) :: Ast.ep()
+  defp indexed(poly, len) do
+    Ast.postwalk(poly, fn
+      :x -> Ast.cell(:x)
+      :len -> len
+      node -> node
+    end)
+  end
+
+  @spec pins?(Ast.ep()) :: boolean()
+  defp pins?(poly), do: Enum.any?([:x, :ones], &(&1 in Ast.reads(poly)))
+
+  @spec degree(Ast.pred(), [Ast.ep()], shape()) :: non_neg_integer()
+  defp degree(pred, _polys, :summed), do: Ast.degree(pred)
+  defp degree(_pred, polys, :split), do: polys |> Enum.map(&Ast.degree/1) |> Enum.max()
 
   # With one column the region is empty, so X is pinned to 1 directly.
   @spec pinned(pos_integer()) :: Ast.pred()
@@ -671,18 +739,18 @@ defmodule Zkfol.Uair do
   defp past(b, len), do: Ast.at(:ones, :x, 1, len - b - (1 <<< num_vars(len)))
 
   # Claimed rows first, then every row read or named, sorted, then X and ones.
-  @spec layout(Ast.ep(), [pos_integer()], [pos_integer()]) :: [row()]
-  defp layout(poly, public, unread) do
-    reached = Enum.uniq(Enum.map(reads(poly), &elem(&1, 0)) ++ unread)
+  @spec layout([Ast.ep()], [pos_integer()], [pos_integer()]) :: [row()]
+  defp layout(polys, public, unread) do
+    reached = Enum.uniq(Enum.map(Enum.flat_map(polys, &reads/1), &elem(&1, 0)) ++ unread)
     witness_rows = reached |> Enum.filter(&is_integer/1) |> Enum.sort()
     public ++ (witness_rows -- public) ++ Enum.filter([:x, :ones], &(&1 in reached))
   end
 
-  # After the passes every read of the polynomial is a column at a shift back.
-  @spec shifts(Ast.ep(), %{row() => non_neg_integer()}) :: [shift()]
-  defp shifts(poly, cols) do
-    poly
-    |> reads()
+  # After the passes every read of a polynomial is a column at a shift back.
+  @spec shifts([Ast.ep()], %{row() => non_neg_integer()}) :: [shift()]
+  defp shifts(polys, cols) do
+    polys
+    |> Enum.flat_map(&reads/1)
     |> Enum.map(fn {i, {:at, :x, 1, add}} -> {cols[i], -add} end)
     |> Enum.reject(fn {_col, back} -> back == 0 end)
     |> Enum.uniq()

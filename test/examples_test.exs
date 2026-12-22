@@ -23,6 +23,7 @@ for module <-
         Examples.EPassed,
         Examples.EFol,
         Examples.EForgery,
+        Examples.ESplit,
         Examples.EContext,
         Examples.EContract,
         Examples.EZincPlus

@@ -74,6 +74,7 @@ defmodule Examples.ERefusal do
       {:selection_changes_claim, %{claim: "accepts.cells", row: 2, column: 1}},
       {:selection_outside_trace, %{cell: {:cell, 2}, column: 9}},
       {:send_failed, %{reason: :nope}},
+      {:shape_not_taken, %{shape: :split, takes: :summed}},
       {:unbound_variable, %{variable: :v}},
       {:unbound_variable, %{goals: [{:call, :nth, [1, {:var, :xs}, {:var, :v}]}]}},
       {:unliftable_term, %{term: {:papply, :f, []}}},

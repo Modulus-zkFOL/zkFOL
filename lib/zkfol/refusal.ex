@@ -71,6 +71,9 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "the route stopped at #{inspect(stage)}, before the lowering: nothing to prove or emit"}
 
+  defp said({:shape_not_taken, %{shape: shape, takes: takes}}),
+    do: {:restructure, "the UAIR is #{shape} and the prover takes it #{takes}; emit it #{takes}"}
+
   defp said({:not_a_recurrence, %{relation: name}}),
     do: {:restructure, "#{name} is not an order-2 linear recurrence"}
 

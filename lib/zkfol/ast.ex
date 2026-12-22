@@ -170,7 +170,7 @@ defmodule Zkfol.Ast do
   I am Figure 2's polynomial for `pred`; `Zkfol.Semantics` evaluates the same rules
   independently so the oracle catches a bad lowering.
   """
-  @spec arithmetize(pred()) :: ep()
+  @spec arithmetize(pred() | term_t()) :: ep()
   def arithmetize(pred) do
     postwalk(pred, fn
       {:eq, t, u} ->
@@ -193,7 +193,7 @@ defmodule Zkfol.Ast do
   end
 
   @doc "I am the degree of `pred`'s Figure 2 polynomial."
-  @spec degree(pred()) :: non_neg_integer()
+  @spec degree(pred() | term_t()) :: non_neg_integer()
   def degree(pred), do: pred |> arithmetize() |> poly_degree()
 
   # `len` is a constant at emit and a naturality a lookup, so neither has degree.

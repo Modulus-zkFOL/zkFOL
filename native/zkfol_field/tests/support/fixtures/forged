@@ -1,0 +1,39 @@
+bounds_42 any cell_plus_one c0.0=43
+bounds_42 any limb_256 c5.0=256 c6.0=-1
+bounds_42 any selector_flip c12.0=1 c13.0=0
+bounds_42 any shift_desync d0.0=33
+bounds_42 koalabear congruent_mod_p c4.0=33 c7.0=127
+fib_doubled_mod_10000 any cell_plus_one c3.0=15
+fib_doubled_mod_10000 any limb_256 c21.7=256 c22.7=9
+fib_doubled_mod_10000 any selector_flip c71.0=1 c73.0=0
+fib_doubled_mod_10000 any shift_desync d70.0=2
+fib_doubled_mod_10000 goldilocks forged_remainder c4.0=8045 c7.0=8129 c11.0=1 c15.0=-127 c17.0=109 c18.0=31 c29.0=193 c45.0=1 c61.0=129 c62.0=255 c63.0=255 c64.0=255
+fib_doubled_mod_10000 koalabear forged_remainder c4.0=8045 c7.0=8129 c11.0=1 c15.0=-127 c17.0=109 c18.0=31 c29.0=193 c45.0=1 c61.0=130 c62.0=255 c63.0=255 c64.0=126
+fib_doubled_mod_10000 koalabear congruent_mod_p c17.0=127 c20.0=127
+fib_regs_89 any cell_plus_one c0.0=90
+fib_regs_89 any limb_256 c5.87=256 c6.87=-1
+fib_regs_89 any selector_flip c11.0=1 c13.0=0
+fib_regs_89 any shift_desync d11.0=2
+fib_regs_89 koalabear congruent_mod_p c5.0=88 c8.0=127
+hopped_64 any cell_plus_one c0.1=65
+hopped_64 any limb_256 c28.0=256 c29.0=-1
+hopped_64 any selector_flip c43.0=0 c44.0=1
+hopped_64 any shift_desync d0.0=2
+hopped_64 koalabear congruent_mod_p c27.0=2 c30.0=127
+hopped_64 any wrong_read c17.7=65
+power_2p32 any cell_plus_one c0.0=34
+power_2p32 any limb_256 c6.31=256 c7.31=-1
+power_2p32 any selector_flip c12.0=1 c14.0=0
+power_2p32 any shift_desync d12.0=2
+power_2p32 koalabear congruent_mod_p c6.0=32 c9.0=127
+sudoku_9x9 any cell_plus_one c9.0=1
+sudoku_9x9 any selector_flip c35.0=0 c36.0=1
+sudoku_9x9 any shift_desync d5.0=2
+sudoku_9x9 any wrong_multiset c0.0=1
+regs_mod_1000 any cell_plus_one c0.0=1001
+regs_mod_1000 any limb_256 c7.128=256 c8.128=12
+regs_mod_1000 any selector_flip c25.0=1 c27.0=0
+regs_mod_1000 any shift_desync d25.0=2
+regs_mod_1000 goldilocks forged_remainder c1.0=11570 c3.0=0 c6.0=-3652 c7.0=50 c8.0=45 c11.0=0 c19.0=188 c20.0=241 c21.0=255 c22.0=255
+regs_mod_1000 koalabear forged_remainder c1.0=11570 c3.0=0 c6.0=-3652 c7.0=50 c8.0=45 c11.0=0 c19.0=189 c20.0=241 c21.0=255 c22.0=126
+regs_mod_1000 koalabear congruent_mod_p c7.0=68 c10.0=127

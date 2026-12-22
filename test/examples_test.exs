@@ -26,6 +26,7 @@ for module <-
         Examples.ESplit,
         Examples.EContext,
         Examples.EContract,
+        Examples.EPlonky3,
         Examples.EZincPlus
       ] ++ bench do
   Module.create(

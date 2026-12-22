@@ -10,6 +10,7 @@ defmodule Zkfol.Face do
   alias Zkfol.Lang
   alias Zkfol.Semantics
   alias Zkfol.Log
+  alias Zkfol.Prover
   alias Zkfol.Refusal
   alias Zkfol.Statement
   alias Zkfol.Statement.Solved
@@ -273,12 +274,18 @@ defmodule Zkfol.Face do
     }
   end
 
-  @doc "I re-emit the act's final stage as its UAIR, or the refusal's prose."
+  @doc "I re-emit the act's final stage as the UAIR its prover takes, or the refusal's prose."
   @spec emitted(Log.Run.t()) :: Uair.t() | {:refused, String.t()}
   def emitted(ran) do
     final = Log.Run.final_stage(ran)
 
-    case Uair.emit(Statement.pred(final), Statement.witness(final), Statement.claims(final)) do
+    {pred, witness, claims} =
+      {Statement.pred(final), Statement.witness(final), Statement.claims(final)}
+
+    {:define, _name, _pipeline, _public, args} = Log.define(ran)
+    shape = args.opts |> Keyword.get(:prover, :zinc_plus) |> Prover.shape()
+
+    case Uair.emit(pred, witness, claims, nil, shape) do
       {:ok, uair} -> uair
       {:error, refusal} -> {:refused, Refusal.message(refusal)}
     end

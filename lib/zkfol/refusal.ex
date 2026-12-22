@@ -131,6 +131,8 @@ defmodule Zkfol.Refusal do
   defp said({:not_a_fact, %{fact: fact}}),
     do: {:restructure, "#{inspect(fact)} is no fact a node derives from a transaction"}
 
+  defp said({:statement_unread, %{said: said}}), do: {:restructure, said}
+
   defp said({:precedes_base_case, %{n: n, base: base}}),
     do: {:out_of_range, "n=#{n} precedes the base case index #{base}"}
 
@@ -179,6 +181,9 @@ defmodule Zkfol.Refusal do
   defp said({:constant_exceeds_cell, %{constant: k}}),
     do: {:out_of_range, "predicate constant #{k} does not fit the program's i64 cells"}
 
+  defp said({:field_too_narrow, %{said: said}}), do: {:out_of_range, said}
+  defp said({:security_out_of_reach, %{said: said}}), do: {:out_of_range, said}
+
   defp said({:witness_length_not_declared, %{declared: declared, witness: stood}}),
     do:
       {:out_of_range,
@@ -191,6 +196,7 @@ defmodule Zkfol.Refusal do
     do: {:false_statement, "the witness does not satisfy the scheduled statement at column #{x}"}
 
   defp said({:verifier_rejected, %{said: said}}), do: {:false_statement, said}
+  defp said({:witness_refused, %{said: said}}), do: {:false_statement, said}
 
   defp said({:no_answer, %{relation: name}}),
     do:
@@ -204,6 +210,9 @@ defmodule Zkfol.Refusal do
 
   defp said({:prover_timeout, %{intent: id}}),
     do: {:transport, "the prover did not settle intent #{id} in time"}
+
+  defp said({:prover_not_built, _detail}),
+    do: {:transport, "Plonky3 is not built here: `config :zkfol, plonky3: false` left it out"}
 
   defp said({:prover_died, _detail}), do: {:transport, "the prover died before the verdict"}
   defp said({:prover_failed, %{said: said}}), do: {:transport, said}

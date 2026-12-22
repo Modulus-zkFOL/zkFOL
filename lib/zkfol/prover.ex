@@ -1,7 +1,7 @@
 defmodule Zkfol.Prover do
   @moduledoc """
-  I am the one actor the NIF answers to, journaling each intent and the verdict that
-  settles it on the log.
+  I am the one actor the Zinc+ NIF answers to, journaling each intent and the verdict that
+  settles it on the log. A field prover answers whoever calls it, and I journal that too.
   """
 
   use GenServer
@@ -11,9 +11,13 @@ defmodule Zkfol.Prover do
   alias Zkfol.Ast
   alias Zkfol.Interpretation
   alias Zkfol.Log
+  alias Zkfol.Plonky3
   alias Zkfol.Refusal
   alias Zkfol.Uair
   alias Zkfol.ZincPlus
+
+  @typedoc "Who proves: Zinc+ over the integers, or a field prover and its settings."
+  @type choice :: :zinc_plus | :plonky3 | {:plonky3, [Plonky3.option()]}
 
   deffilter Settled, intent: pos_integer() do
     %EventBroker.Event{body: %Zkfol.Log.Event{basedon: ^intent}} -> true
@@ -36,13 +40,20 @@ defmodule Zkfol.Prover do
     # The proof itself. `proof_bytes` is its length, kept because every measurement
     # reads it and none of them wants the bytes.
     field(:proof, binary())
+    # What a field prover adds: the bytes its verifier reads beside the proof, the field the
+    # proof stands in, its proven security, and whether it hides the witness.
+    field(:statement, binary(), enforce: false)
+    field(:field, Plonky3.field(), enforce: false)
+    field(:security_bits, pos_integer(), enforce: false)
+    field(:private, boolean(), enforce: false, default: false)
   end
 
   @spec start_link(term()) :: GenServer.on_start()
   def start_link(_opts), do: GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
 
   @doc """
-  I emit and prove `pred` on `witness`; `opts` takes `:name`, `:basedon`, `:claims`, `:len`.
+  I emit and prove `pred` on `witness`; `opts` takes `:prover`, `:name`, `:basedon`,
+  `:claims`, `:len`.
 
   `:len` declares the trace length the statement stands for, and a witness of another
   length is refused. Without it the witness's own length is taken.
@@ -50,17 +61,60 @@ defmodule Zkfol.Prover do
   @spec prove(Ast.pred(), Interpretation.t(), keyword()) ::
           {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
   def prove(pred, witness, opts \\ []) do
-    with {:ok, uair} <-
-           Uair.emit(pred, witness, Keyword.get(opts, :claims, []), Keyword.get(opts, :len)) do
-      prove_uair(uair, opts)
+    opts = validate!(opts)
+    {claims, len} = {Keyword.get(opts, :claims, []), Keyword.get(opts, :len)}
+    shape = opts |> Keyword.get(:prover, :zinc_plus) |> shape()
+
+    with {:ok, uair} <- Uair.emit(pred, witness, claims, len, shape),
+         do: prove_uair(uair, opts)
+  end
+
+  @doc """
+  I am `opts`, held to what their prover takes, and I raise at any other. It would be dropped
+  without a word, and it could be a `private:` that stands beside `prover:` and not in it.
+  """
+  @spec validate!(keyword()) :: keyword()
+  def validate!(opts) do
+    taken = [:prover, :name, :basedon, :claims, :len]
+
+    case Keyword.get(opts, :prover, :zinc_plus) do
+      :zinc_plus ->
+        Keyword.validate!(opts, taken ++ [:timeout, :export, :unchecked])
+
+      :plonky3 ->
+        Keyword.validate!(opts, taken)
+
+      {:plonky3, settings} ->
+        Plonky3.settings!(settings)
+        Keyword.validate!(opts, taken)
     end
   end
 
-  @doc "I prove `uair` through the log; `opts` takes `:name`, `:basedon`, `:timeout`, and the transport's own."
+  @doc "I am the shape of UAIR a prover takes: Zinc+ the one a box commits to, a field the split."
+  @spec shape(choice()) :: Uair.shape()
+  def shape(:zinc_plus), do: :summed
+  def shape(_field_prover), do: :split
+
+  @doc """
+  I prove `uair` through the log, on Zinc+ unless `:prover` is another `t:choice/0`. `opts`
+  also takes `:name` and `:basedon`, and for Zinc+ `:timeout` and the transport's own.
+  """
   @spec prove_uair(Uair.t(), keyword()) ::
           {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
   def prove_uair(uair, opts \\ []) do
+    opts = validate!(opts)
     id = Log.push({:prove_requested, Keyword.get(opts, :name)}, Keyword.get(opts, :basedon))
+
+    case Keyword.get(opts, :prover, :zinc_plus) do
+      :zinc_plus -> queued(uair, id, opts)
+      :plonky3 -> answered(Plonky3.prove(uair), id)
+      {:plonky3, settings} -> answered(Plonky3.prove(uair, settings), id)
+    end
+  end
+
+  @spec queued(Uair.t(), pos_integer(), keyword()) ::
+          {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
+  defp queued(uair, id, opts) do
     filter = [%Settled{intent: id}]
     EventBroker.subscribe_me(filter)
 
@@ -71,6 +125,19 @@ defmodule Zkfol.Prover do
       EventBroker.unsubscribe_me(filter)
       drained(id)
     end
+  end
+
+  # A field prover answers its caller, so its verdict is journaled here and not awaited.
+  @spec answered({:ok, Report.t()} | {:error, Refusal.t()}, pos_integer()) ::
+          {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
+  defp answered({:ok, report}, id) do
+    Log.push({:proved, report}, id)
+    {:ok, report, id}
+  end
+
+  defp answered({:error, reason} = refusal, id) do
+    Log.push({:prove_failed, reason}, id)
+    refusal
   end
 
   # The NIF hands the proof back as a list of bytes, because that is what rustler

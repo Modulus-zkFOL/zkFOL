@@ -130,6 +130,7 @@ fn hostile_bytes() {
     let roots = op(0, 0).repeat(4 * times);
     let large = [
         ("many columns", 8, n, 0, 4, 0, 0, vec![]),
+        ("many wide columns", 62, 20 * n, 0, 4, 0, 0, vec![]),
         ("many Boolean columns", 1, n, 0, 4, 0, 0, vec![]),
         ("many lookup messages", 8, 4000, 0, 4, 0, 0, vec![]),
         ("many rows", 1, 1, 0, 20, 0, 0, vec![]),

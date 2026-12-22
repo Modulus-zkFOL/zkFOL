@@ -1,191 +1,125 @@
-* zkFOL
+* zkFOL Plus
 
-This is a concrete implementation of the arithmetisation of FOL
-validity over finite models on integers proposed by Gabbay and
-Mendelsohn in their paper on /"Integer SNARKs for First-Order Logic"/,
-as per the draft included in the [[paper/][papers directory]].  This is based on
-Gabbay's paper on /"Arithmetisation of computation via polynomial
-semantics for first-order logic"/, fulltext available on the
-[[https://eprint.iacr.org/2024/954][Cryptology ePrint Archive]].
+/Write what you want to prove as logic. Get a short proof that anyone can check./
 
+zkFOL Plus turns statements of first-order logic into cryptographic
+proofs.  You describe a problem by its rules: a Sudoku, a recurrence,
+the conditions for spending a coin.  zkFOL Plus finds values that
+satisfy the rules, compiles the rules into integer equations and proves
+them with the Zinc+ proof system.  Anyone who receives the proof can
+check it in milliseconds, without redoing the work.
 
-The arithmetisation of FOL validity over finite models allows the
-validity (= the truth) of arbitrarily complex logical assertions over
-finite models on integers to be succinctly proved through
-cryptographic techniques.  Concretely, this means that a *prover* can
-make some assertion about some arrays of whole numbers (just like
-sheets in a spreadsheet, but more powerful), and prove validity of
-that assertion to a *verifier*, just by sending a short cryptographic
-certificate.
+zkFOL Plus builds on zkFOL, the compiler by Jeremy Ornelas and Murdoch
+J. Gabbay, and adds:
 
-As the reader may know, everything from Turing-complete computation to
-business compliance logic can be encoded into arrays (spreadsheets) of
-integers --- so this is a powerful and expressive paradigm.
+- *Contracts as logic.*  A spending condition is a relation over the
+  transaction that spends it: how much moves, who signed, and at what
+  height.  The [[https://docs.moduluszk.io][Modulus testnet]] runs contracts written this way.
+- *Proofs a node can check on its own.*  Statements have a fixed byte
+  format and a verifier of their own.  A node checks each proof against
+  the rule the box commits to, and fills in the transaction's facts
+  itself.
+- *A route to faster and private proofs.*  Our research carries the logic
+  from whole numbers to prime and binary fields, and measures real
+  zkFOL statements on Plonky3, Stwo and halo2.
 
-Benefits of the FOL approach are efficiency, expressivity, and
-susceptibility to powerful compiler optimisation techniques.  Thanks
-to these advantages, the prototype in this repository is thousands of
-times faster than current state-of-the-art zkVM based techniques, as
-per [[https://github.com/mariari/zkvm-fib-bench/blob/main/RESULTS.md][our benchmarks]].  Note that the scales in the benchmarks are
-/logarithmic/: every unit represents a 10x speed advantage.
+* What works today
 
-* Benchmarks
+| Part                            | Where it stands                                                                                                                                                 |
+|---------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Language, solver and compiler   | Working, on zkFOL 0.7.0                                                                                                                                         |
+| Proving and checking with Zinc+ | Working, and used by the Modulus testnet                                                                                                                        |
+| Contracts                       | Working: ownership, signed boxes and escrow run end to end on the testnet's configuration, and vesting on a local network                                       |
+| Faster constraint shape         | Prototype: about halves Zinc+'s proving time on our longest benchmark                                                                                            |
+| Plonky3, Stwo and halo2         | Measured with a research prototype, not yet part of this repository                                                                                             |
+| Privacy                         | A Zinc+ proof can reveal part of its witness, so treat witnesses as public.  Plonky3 and halo2 bring privacy modes                                               |
 
-The prototype is in its early stages and is improving all the time.
-You can check the current speed of the zkFOL prototype in comparison
-to existing systems [[https://github.com/mariari/zkvm-fib-bench/blob/main/RESULTS.md][here]].
+The Modulus docs keep the testnet's current [[https://docs.moduluszk.io/overview/status-and-limits][status and limits]], including
+the external audit now in progress.
 
-You can also run the benchmarks yourself: just install as per the
-instructions below, and then run the following in IEX (it might take a
-minute)
+* Quick start
 
-  #+begin_src elixir
-    Examples.EBench.report()
-  #+end_src
+You need Elixir 1.18 on Erlang/OTP 27 and a stable Rust toolchain.  With
+[[https://mise.jdx.dev/][mise]] and [[https://rustup.rs/][rustup]]:
 
-zkFOL is an expressive and user-friendly high-level general-purpose
-coding language, with performance which exceeds zkVM approaches by
-orders of magnitude /and/ with structure susceptible to efficient
-compiler optimisation.  The benchmarks suggest that we can indeed have
-the best of all possible worlds: high-level programming, efficient
-compilation, and fast execution, all in one logic-based package.
+#+begin_src sh
+  mise use -g erlang@27 elixir@1.18
+  rustup default stable
+#+end_src
+
+Then build and test:
+
+#+begin_src sh
+  git clone https://github.com/Modulus-zkFOL/zkFOL-Plus.git
+  cd zkFOL-Plus
+  mix deps.get
+  mix test
+#+end_src
+
+The first build compiles the Zinc+ prover, which takes a few minutes.
+Open an interactive shell and try the examples below:
+
+#+begin_src sh
+  iex --sname plus -S mix
+#+end_src
 
 * Examples
 
+** Lock a coin with logic
 
-** zkFOL is EXPRESSIVE and FAST
-
-*Goal* /Can we write circuits in a way that is both expressive and fast?/
-
-Yes.  zkFOL is expressive, and it is fast.
+A coin on Modulus sits in a box, and the box carries the rule for
+spending it.  This rule has two clauses, and either one opens the box:
+its owner can always spend it, and from height 100 anyone can.  Inside
+a clause, every line must hold.
 
 #+begin_src elixir
-  # Found in Examples.ESudoku!
-
-  defmodule Sudoku do
+  defmodule Timelock do
     use Zkfol
 
-    defrel sudoku(xs, blocks) do
-      length(xs, n)
-      n = blocks ** 2
-      blocks > 0
-      each(xs, permutation(n))
-      column(xs, cols)
-      each(cols, permutation(n))
-      boxes(blocks, xs, bs)
-      each(bs, permutation(n))
-      each(xs, all_labeled())
+    # The owner can always spend.
+    defrel open(value, out, signed, height) do
+      out = value
+      signed = 1
     end
 
-    defrel boxes(n, rows, bs) do
-      map(rows, chunk(n), runs)
-      chunk(n, runs, bands)
-      map(bands, column(), stacks)
-      map(stacks, mapcon(), grouped)
-      concat(grouped, bs)
-    end
-
-    defrel mapcon(xs, ys) do
-      map(xs, concat(), ys)
-    end
-
-    defrel all_labeled(xs) do
-      each(xs, label())
+    # From height 100, anyone can.
+    defrel open(value, out, signed, height) do
+      out = value
+      height >= 100
     end
   end
 #+end_src
 
-We just laid out the rules of sudoku, almost directly, with
-~permutation(n)~ saying the values are distinct.
-
-Can your expressive language run a 9x9 sudoku this fast? zkFOL was
-made with circuits in mind!
-
-[[file:docs/images/sudoku-proof.png]]
-
-
-
-** zkFOL can SOLVE
-
-*Goal* /Give an easy way to solve and populate witnesses./
-
-If you are used to imperative programming languages then you might
-assume that you would need a separate sudoku /generator/ to live
-alongside its sudoku /checker/.  Not with zkFOL.  The logical paradigm
-is high-level enough that generating and checking are just two
-applications of the same specification; or to put it another way, the
-specification /is/ the code.  Watch the same codedebase seamlessly
-solve a sudoku puzzle.
+To spend the box, say which fact of the transaction each parameter
+stands for, and build the proof:
 
 #+begin_src elixir
-  defrel puzzle(1, x) do
-    array([9, 9], x)
+  # The owner's key, as 32 bytes: the Blake2b-256 hash of its script.
+  key = :crypto.strong_rand_bytes(32)
 
-    x =
-      [
-        [_, _, _, _, _, _, _, _, _],
-        [_, _, _, _, _, 3, _, 8, 5],
-        [_, _, 1, _, 2, _, _, _, _],
-        [_, _, _, 5, _, 7, _, _, _],
-        [_, _, 4, _, _, _, 1, _, _],
-        [_, 9, _, _, _, _, _, _, _],
-        [5, _, _, _, _, _, _, 7, 3],
-        [_, _, 2, _, 1, _, _, _, _],
-        [_, _, _, _, 4, _, _, _, 9]
-      ]
-  end
+  # A spend at height 99, signed by the owner.
+  spend = Zkfol.Statement.of(Timelock.open(), args: [1_000, 1_000, 1, 99])
+  {:ok, solved, _trace} = Zkfol.Pipeline.run(Zkfol.Pipeline.default(), spend)
 
-  defrel solved(x) do
-    puzzle(1, x)
-    sudoku(x, 3)
-  end
-
-  Zkfol.eval!(Examples.ESudoku.solved(), [:_], [])
-  |> Zkfol.Query.statement()
-  |> Zkfol.compile()
+  {:ok, contract} =
+    Zkfol.Contract.build(solved,
+      value: {:value, :self},
+      out: {:value, {:output, 0}},
+      signed: {:signed, key},
+      height: {:creation, {:output, 0}}
+    )
 #+end_src
 
-This particular puzzle has a /unique/ solution, however zkFOL can find all solutions.
+=contract= holds the commitment the box carries and the rule, facts and
+proof that open it.  The node works out the facts from the transaction
+itself, so nobody can claim a signature that is not there.
+=Examples.EContract= has larger contracts, including an escrow and a
+vesting schedule, and the docs explain how to [[https://docs.moduluszk.io/using/box-contracts][put them on the testnet]].
 
-The found solution here is included almost directly into the witness.
-We can see the ~3 _ 8 5~ in column 9.
+** Run it backwards
 
-[[file:docs/images/sudoku-solution.png]]
-
-Here is the actual full witness the system generates for Zinc+:
-
-[[file:docs/images/sudoku-witness.png]]
-
-** zkFOL is TUNED for CIRCUITS
-
-*Goal* /Unleash the true potential of circuits./
-
-Witnesses are matrices.  Thus, in a ZK system the inputs and outputs
-have equal status as entries in the witnessing matrix.  In true "logic
-programming" style, we are not restricted to forward computation;
-backward computation works just as well.  Indeed, zkFOL does not need
-to distinguish between the two.
-
-For example:
-
-#+begin_src elixir
-  def fib(1) do
-    1
-  end
-
-  def fib(2) do
-    1
-  end
-
-  def fib(n) do
-    fib(n - 1) + fib(n - 2)
-  end
-#+end_src
-
-With most systems you can only get the circuit with a known ~n~. But
-what if you only know the result of ~fib~ and not the input? zkFOL
-lets you generate the witness in whatever way you feel most
-comfortable.
+Rules have no direction.  Give the input and zkFOL Plus finds the
+output; give the output and it finds the input.
 
 #+begin_src elixir
   defmodule Fib do
@@ -196,230 +130,133 @@ comfortable.
 
     defrel fib(x, v) do
       x > 2
-      fib(x - 1, v1)
-      fib(x - 2, v2)
+      x1 = x - 1
+      fib(x1, v1)
+      x2 = x - 2
+      fib(x2, v2)
       v = v1 + v2
     end
   end
 
-  # Proving it backwards
+  # Which Fibonacci number is 55?  Finds fib(10, 55), then proves it.
   Zkfol.eval!(Fib.fib(), [:_, 55], [])
-  |> Zkfol.Query.statement()      # Finds fib(10, 55) for you!
-  |> Zkfol.compile()
-
-  # Proving it forwards, same exact witness!
-
-  Zkfol.eval!(Fib.fib(), [10, :_], [])
-  |> Zkfol.Query.statement()
-  |> Zkfol.compile()
-
-
-  # Want to have the system find many answers for you!?
-
-  Zkfol.eval!(Examples.EUser.fib(), [:_, :_], [])
-#+end_src
-
-[[file:docs/images/fib-answers.png]]
-
-Our system lets you find and prove the specific one you want.
-zkFOL is a natural fit for solvers!
-
-* Dependencies
-- Elixir 1.18 on OTP 27+ :: Consult the installation instructions:
-  [[https://elixir-lang.org/install.html][here]].
-- Rust :: Consult the installation instructions [[https://www.rust-lang.org/tools/install][here]].
-- Glamorous Toolkit :: This is an optional dependency that lets you
-  visualize your code and cost performances. Installation instructions
-  [[https://gtoolkit.com/start/][here]].
-
-** Step By Step Setup
-
-1. Install Elixir
-   - via asdf. Follow the installation guide [[https://asdf-vm.com/guide/getting-started.html][here]], then grab
-     the toolchain
-     #+begin_src sh
-       asdf plugin add erlang
-       asdf plugin add elixir
-       asdf install erlang 27.3.4
-       asdf install elixir 1.18.4
-       asdf global erlang 27.3.4
-       asdf global elixir 1.18.4
-     #+end_src
-   - via mise. Follow the installation guide [[https://mise.jdx.dev/][here]], or in short
-     #+begin_src sh
-       curl https://mise.run | sh
-       echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc
-       source ~/.bashrc
-       mise use -g erlang@27 elixir@1.18
-     #+end_src
-2. Install Rust via [[https://rustup.rs/][rustup]]
-   #+begin_src sh
-     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   #+end_src
-   If you already have an older Rust, update it instead
-   #+begin_src sh
-     rustup update stable
-     rustup default stable
-   #+end_src
-
-3. Build and test
-
-   #+begin_src sh
-     mix deps.get
-     mix test
-   #+end_src
-
-* Known Issues
-
-- If IEX and test refuse to work, it's likely the Mnesia store needs
-  to be reset ~rm -rf ./.mnesiastore-<node>/~ (~.mnesiastore-test/~
-  for the tests).
-
-
-* Getting Up and Running
-
-This codebase is an interactive one. Meaning that the best way to
-experience your programs is interactively!
-
-** Using IEX
-
-IEX is probably the easiest way to get started.
-
-#+begin_src sh
-  iex --sname fol -S mix
-#+end_src
-
-This will spawn an interactive shell, where we can do fun things like
-
-#+begin_src elixir
-  Zkfol.eval!(Examples.ESudoku.solved(), [:_], [])
   |> Zkfol.Query.statement()
   |> Zkfol.compile()
   |> Zkfol.Log.report()
 #+end_src
 
-Here we just solved, proved, and verified a sudoku puzzle. solved
-gives the ~sudoku~ predicate a puzzle with 17 clues, for it to figure
-out the rest.
+** Solve and prove a Sudoku
 
-For problems that have multiple solutions you can run something like
-this
+One set of rules both checks a solution and finds one.
 
 #+begin_src elixir
-  ran = Zkfol.compile(Examples.EUser.fib(), args: [8])
-  query = Zkfol.eval!(Examples.EUser.fib(), [:_, :_])
-  Zkfol.Query.taken(query)           # [[1, 1]]
-  Zkfol.Query.next(query)            # {:ok, [2, 1]}
-
-  # no number on statement takes the latest answer
-  Zkfol.Query.statement(query) |> Zkfol.compile() |> Zkfol.Log.report()
-  # Take the 5th answer
-  Zkfol.Query.statement(query, 5) |> Zkfol.compile() |> Zkfol.Log.report()
-  Zkfol.Query.next(query) # {:ok, [6, 8]}
-
-  # To close the query
-  Zkfol.Query.close(query)
+  defrel sudoku(xs, blocks) do
+    length(xs, n)
+    n = blocks ** 2
+    blocks > 0
+    each(xs, permutation(n))
+    column(xs, cols)
+    each(cols, permutation(n))
+    boxes(blocks, xs, bs)
+    each(bs, permutation(n))
+    each(xs, all_labeled())
+  end
 #+end_src
 
-
-Functions in the ~Zkfol~ module are user facing, and the ~Example~
-modules are a good way to get some bearing on the codebase.
-
-A user guide should be coming soon that better explains how it works.
-
-** Using Glamorous Toolkit (GT)
-
-GT is the main way the codebase is developed and offers a lot of
-visual guis to everything. However it takes a bit more setup, and
-requires you have GT installed.
-
-This section is a WIP, the instructions should be enough for those
-willing to try, but a better user guide will come in the future.
-
-To grab the package into GT.
-#+begin_src st
-  Metacello new
-        repository: 'github://zkFOL/zkfol:base/src';
-        baseline: #Zkfol;
-        load.
-#+end_src
-- If you are doing active development on the Bridge or AL I suggest
-  running the following instead
-
-  #+begin_src st
-    Metacello new
-      repository: 'github://zkFOL/zkfol:base/src';
-      baseline: #Zkfol;
-      load: #dev.
-  #+end_src
-
-
-From the shell
-#+begin_src sh
-  ~/ZKFOL % iex --sname fol -S mix
-  iex(fol@YU-NO)7> GtBridge.start_listener(1212)
-
-  14:55:21.253 [debug] starting tcp listener with [host: {0, 0, 0, 0}, port: 1212]
-  {:ok, #PID<0.520.0>}
-
-  14:55:21.253 [debug] tcp server on port 1212
-#+end_src
-
-Now from GT side evaluate
-
-#+begin_src smalltalk
-  BeamLinkApplication stop.
-  BeamLinkApplication connectwithServerPort: 1212
-#+end_src
-
-Now you are connected.
-
-
-The above example in IEX can be done more simply now and interactively
+=Examples.ESudoku= holds the whole program and a 17-clue puzzle.  This
+solves it, then proves the solution:
 
 #+begin_src elixir
-  Zkfol.eval!(Examples.ESudoku.solved(), Examples.ESudoku.act(), [])
+  Zkfol.eval!(Examples.ESudoku.solved(), [:_], heap: 32_000_000)
   |> Zkfol.Query.statement()
   |> Zkfol.compile()
+  |> Zkfol.Log.report()
 #+end_src
 
-For example evaluating any of these leads you to a gui that lets you
-find more answers
+[[file:docs/images/sudoku-solution.png]]
+
+This is the solved grid inside the witness.  Each row of the grid is one
+column of the picture, read from right to left.
+
+On the cloud machine described under [[#research][Research]], each of these three
+examples runs from start to checked proof in under a second.
+
+* How it works
+
+1. *Write.*  =defrel= defines a relation from its clauses.
+2. *Solve.*  The rules run as a logic program, which finds the values
+   that satisfy them.  Those values are the witness.
+3. *Compile.*  Each rule becomes arithmetic over whole numbers.  A true
+   statement has value 0, so "and" adds, "or" multiplies, and =x = y=
+   becomes =(x - y)²=.
+4. *Prove.*  Zinc+ commits to the witness, proves that every equation
+   holds, and gives a proof that a separate verifier can check.
+
+* Research
+
+- [[file:analysis/FINITE_FIELDS.md][Arithmetising First-Order Logic over Prime and Binary Fields]] shows how
+  the logic keeps its exact meaning in the arithmetic that most fast
+  provers use, and gives a constraint shape that is faster on Zinc+ too.
+- [[file:analysis/BACKENDS.md][The backend study]] measures nine real zkFOL statements on Zinc+,
+  Plonky3, Stwo and halo2, and records 765 forgery attempts, all refused.
+- [[https://docs.moduluszk.io/research/faster-provers-and-privacy][Faster provers and privacy]] is the short version, for general readers.
+
+Our longest benchmark, 8,192 rows in the new constraint shape:
+
+| Prover              | Proving time | With privacy    |
+|---------------------+--------------+-----------------|
+| Zinc+, current      | 898 ms       | not available   |
+| Plonky3, Goldilocks | 68 ms        | 224 ms          |
+| Plonky3, KoalaBear  | 46 ms        | 125 ms          |
+| Stwo                | 72 ms        | not in its core |
+
+Medians on four threads of one shared cloud machine: Intel Xeon
+@ 2.30 GHz, 4 vCPUs with AVX-512, 15.7 GiB RAM, Ubuntu 24.04.5, on 21
+December 2026.  Plonky3 and Stwo run at 100-bit settings; the study says
+what each rests on.  halo2 took 4,911 ms and makes the smallest proofs,
+9.7 kB.
+
+* Use it in your project
 
 #+begin_src elixir
-  # Solve for the second argument
-  Zkfol.eval!(Examples.EUser.fib(), [8, :_], [])
-  # Solve for the first argument
-  Zkfol.eval!(Examples.EUser.fib(), [:_, 21], [])
-  # Solve for both arguments!
-  Zkfol.eval!(Examples.EUser.fib(), [:_, :_], [])
+  {:zkfol, git: "https://github.com/Modulus-zkFOL/zkFOL-Plus.git"}
 #+end_src
 
-and then evaluate based on these answers, there are many benefits to
-using the GT interface.
+The package keeps the name =zkfol= and its modules the prefix =Zkfol=.
+=use Zkfol= brings in the relations and the standard library.
 
-* Getting zkFOL in your project
+* Documentation
 
-It's quite simple to include zkFOL in your Elixir project.
-Just add
+- [[https://docs.moduluszk.io][Modulus docs]]: the testnet, its boxes and its contracts.
+- =lib/examples/=: every feature as a runnable example.  =mix test= runs
+  them all.
+- =src/=: views for [[https://gtoolkit.com][Glamorous Toolkit]] that show programs, proofs and
+  costs live.  zkFOL's own README, linked in the credits below, explains
+  how to load them.
+- [[file:CHANGELOG.org][CHANGELOG.org]]: what changed in each zkFOL release.
 
-#+begin_src elixir
-  {:zkfol, git: "https://github.com/zkFOL/zkfol.git"},
-#+end_src
+If the shell or the tests refuse to start, delete the store in
+=.mnesiastore-<node>= (=.mnesiastore-test= for tests) and try again.
 
-to the Elixir projects' dependency.
+* Contributing and security
 
-* Git
+Pull requests are welcome: branch from =main=, keep one change per
+branch, and run =mix test= and =mix format= first.  Please report
+security problems privately, as [[file:SECURITY.md][SECURITY.md]] explains, never in a
+public issue.
 
-This codebase follows a git style similar to [[https://git-scm.com/][git]] or [[https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git][Linux]].
+* Credits and licence
 
-New code should be based on ~base~, and no attempt to keep it up to
-sync with ~master~ should be had. When one's topic is ready, just submit
-a PR on github and a maintainer will handle any merge conflicts.
+- The compiler: [[https://github.com/zkFOL/zkfol][zkFOL]] by Jeremy Ornelas and Murdoch J. Gabbay.
+- The solver: [[https://merge-base.com/aleph/AL][AL]], the logic programming engine that finds witnesses.
+- The logic: M. J. Gabbay,
+  [[https://eprint.iacr.org/2024/954][Arithmetisation of computation via polynomial semantics for first-order logic]],
+  and M. J. Gabbay and A. Mendelsohn, /Integer SNARKs for First-Order Logic/,
+  whose draft is in [[file:paper/][paper/]].
+- The proof system: [[https://eprint.iacr.org/2026/855][Zinc+]].
 
-Releases happen every so often, however patches may be slated for a
-specific release, so do not be afraid if a maintainer says the PR is
-merged but it's still open, this just means that it's merged into
-~next~ or ~master~ and will be included in the next scheduled release.
+zkFOL Plus is independent work.  The authors of zkFOL and of these papers
+have not reviewed or endorsed it.
 
-Happy hacking, and don't be afraid to submit patches.
+MIT licensed, like zkFOL.  See [[file:LICENSE][LICENSE]], which carries the original
+copyright notice.

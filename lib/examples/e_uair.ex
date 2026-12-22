@@ -4,6 +4,7 @@ defmodule Examples.EUair do
   use ExExample
   use Zkfol
 
+  import Bitwise
   import ExUnit.Assertions
 
   alias Examples.EAl
@@ -147,33 +148,19 @@ defmodule Examples.EUair do
     assert short.degree == long.degree
     assert long.degree < ZincPlus.pcs_params().degree
     [%{row: pointer, bit_rows: [bit | _]}] = long.mode.reads
-    [{^pointer, _limbs}, {slack, [low | _]}] = long.limbs
+    [{^pointer, [{^pointer, 8}]}, {slack, [{slack, 8}]}] = long.limbs
 
-    for {row, value} <- [{pointer, 0}, {pointer, long.len + 1}, {slack, 2 ** 32}, {bit, 2}] do
+    for {row, value} <- [{pointer, 0}, {pointer, long.len + 1}, {slack, 2 ** 8}, {bit, 2}] do
       forged = List.update_at(long.columns, row, &List.replace_at(&1, 0, value))
       assert {:error, _refusal} = Prover.prove_uair(%{long | columns: forged})
     end
 
-    # The final cube row is exempt from the polynomial, but the spelling stated a row back
-    # holds it there, so a slack forged past 32 bits must carry its low limb with it.
-    forged =
-      for {cells, row} <- Enum.with_index(long.columns) do
-        case row do
-          ^slack ->
-            List.replace_at(cells, -1, 2 ** 32)
-
-          ^low ->
-            List.update_at(cells, -1, &(&1 + 2 ** 32 - List.last(Enum.at(long.columns, slack))))
-
-          _other ->
-            cells
-        end
-      end
-
+    # The final cube row is exempt from the polynomial, but the lookup holds it there too.
+    forged = List.update_at(long.columns, slack, &List.replace_at(&1, -1, 2 ** 8))
     assert {:error, {:prover_failed, _}} = Prover.prove_uair(%{long | columns: forged})
 
-    # The slack's own equation is stated a row back as well, so even without its limbs'
-    # lookups the slack cannot leave its pointer at that row.
+    # The slack's own equation is stated a row back as well, so even without its lookup the
+    # slack cannot leave its pointer at that row.
     assert {:error, {:verifier_rejected, _}} =
              Prover.prove_uair(%{long | columns: forged, limbs: [hd(long.limbs)]})
 
@@ -242,9 +229,9 @@ defmodule Examples.EUair do
     [%{value_row: value, row: pointer, bit_rows: [bit0, bit1, bit2], result_row: result}] =
       uair.mode.reads
 
-    [{^pointer, [pointer_low | pointer_high]}, {slack, slack_limbs}] = uair.limbs
-    one = [pointer, bit0, bit1, pointer_low]
-    zero = [bit2, slack | pointer_high ++ slack_limbs]
+    [{^pointer, _own}, {slack, _also_own}] = uair.limbs
+    one = [pointer, bit0, bit1]
+    zero = [bit2, slack]
 
     columns =
       for {cells, column} <- Enum.with_index(uair.columns) do
@@ -293,7 +280,9 @@ defmodule Examples.EUair do
       ])
 
     {:ok, uair} = Uair.emit(pred, Interpretation.new([[13], [0], [7905]]))
-    assert Enum.map(uair.limbs, &elem(&1, 0)) == [0, 1, 2]
+    # The three cells, and after them a limb for the remainder, which 13 bounds, eight for the
+    # quotient and two for the slack.
+    assert Uair.word_lookups(uair) == for(column <- 3..13, do: {column, 8})
     assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, name: :slacked_trace)
     uair
   end
@@ -303,33 +292,24 @@ defmodule Examples.EUair do
   its modulus keeps `e = m*q + r` true when the quotient falls by one, so the whole
   polynomial program holds of this trace; the slack and the quotient go negative for
   it, and the door carries them to the backend as built. Each moved cell carries its low
-  limb, so every spelling holds too. Declared, the Word tables refuse the limbs.
-  Dropped from the three columns the forgery moved, the same trace proves a remainder of
-  7932 out of a modulus of 7919.
+  limb, so every spelling holds too. Declared, the Word tables refuse the limbs. With no
+  limb declared, the same trace proves a remainder of 7932 out of a modulus of 7919.
   """
   @spec forged_remainder_verdicts() :: {Refusal.t(), Prover.Report.t()}
   example forged_remainder_verdicts do
     uair = slacked_trace()
     modulus = 7919
 
-    low = Map.new(uair.limbs, fn {column, [low | _]} -> {column, low} end)
-
-    at = fn columns, column, move ->
-      Enum.reduce([column, low[column]], columns, fn c, acc ->
-        List.update_at(acc, c, &List.update_at(&1, 0, move))
-      end)
-    end
-
     columns =
-      uair.columns
-      |> at.(0, &(&1 + modulus))
-      |> at.(1, &(&1 - 1))
-      |> at.(2, &(&1 - modulus))
+      for {cell, low, by} <- [{0, 3, modulus}, {1, 4, -1}, {2, 12, -modulus}],
+          column <- [cell, low],
+          reduce: uair.columns do
+        columns -> List.update_at(columns, column, &List.update_at(&1, 0, fn v -> v + by end))
+      end
 
     forged = %{uair | columns: columns}
     assert Enum.at(Enum.at(columns, 0), uair.len - 1) >= modulus
-
-    dropped = %{forged | limbs: Enum.reject(uair.limbs, &(elem(&1, 0) in [0, 1, 2]))}
+    dropped = %{forged | limbs: []}
 
     assert {:error, {:prover_failed, %{said: said}} = refused} =
              Prover.prove_uair(forged, name: :forged_remainder, unchecked: true)
@@ -343,37 +323,31 @@ defmodule Examples.EUair do
   end
 
   @doc """
-  I am the standing audit of the range declarations. A naturality names a row and only
-  a Word table over that row's column discharges it, so a row that reaches the emission
-  undeclared is an obligation the proof has stopped carrying. A claimed row is carried
-  by the private copy bonded to it, which holds the same cells; a declaration on the
-  claim itself would discharge nothing, the lookup argument ranging over the witness
-  trace and a claim riding outside it. Both counts stand at zero, over one statement
-  of every shape the corpus writes. Where the declarations outrun the obligations it
-  is the composed pointers, whose rows are declared as naturals too.
+  I am the standing audit of the range declarations. Only Word tables over the limbs that spell
+  a natural discharge it, so one whose number no declared limbs spell is an obligation the proof
+  has stopped carrying. A declaration on a claim would discharge nothing, the lookup argument
+  ranging over the witness trace and a claim riding outside it. Both counts stand at zero, over
+  one statement of every shape the corpus writes. The composed pointers are declared as well.
   """
   @spec declarations([{atom(), Statement.t()}]) ::
           [{atom(), non_neg_integer(), non_neg_integer()}]
   example declarations(corpus \\ EForgery.statements()) do
     for {name, statement} <- corpus do
-      pred = Statement.pred(statement)
-      {:ok, uair} = Uair.emit(pred, Statement.witness(statement), Statement.claims(statement))
-
-      cells = &Enum.at(uair.columns, Enum.find_index(uair.rows, fn row -> row == &1 end))
-      declared = for {column, _limbs} <- uair.limbs, do: Enum.at(uair.rows, column)
-      claimed = Enum.take(uair.rows, uair.num_public)
+      {pred, witness} = {Statement.pred(statement), Statement.witness(statement)}
+      {:ok, uair} = Uair.emit(pred, witness, Statement.claims(statement))
+      declared = Uair.word_lookups(uair)
+      spelled = spelled(uair)
       obliged = naturals(pred)
-      carried = MapSet.new(declared, cells)
 
       lost =
-        for {:cell, row} <- obliged,
-            row not in declared,
-            not (row in claimed and cells.(row) in carried),
-            do: row
+        for term <- obliged,
+            numbers = Enum.map(uair.len..1//-1, &natural(Semantics.eval(term, witness, &1))),
+            numbers not in spelled,
+            do: term
 
-      assert lost == [], "#{name} obliges #{inspect(lost)} and declares nothing over it"
-      assert length(obliged) <= length(declared), "#{name} declares fewer than it obliges"
-      assert Enum.filter(declared, &(&1 in claimed)) == [], "#{name} declares over a claim"
+      assert lost == [], "#{name} obliges #{inspect(lost)} and declares nothing that spells it"
+      claimed = for {column, _width} <- declared, column < uair.num_public, do: column
+      assert claimed == [], "#{name} declares over a claim"
       {name, length(obliged), length(declared)}
     end
   end
@@ -654,7 +628,7 @@ defmodule Examples.EUair do
       :num_public,
       :shifts,
       :program,
-      :word_lookups,
+      :limbs,
       :selected_lookups,
       :point_ties,
       :mode
@@ -662,9 +636,29 @@ defmodule Examples.EUair do
     |> Map.merge(%{num_cols: Uair.num_cols(uair), num_vars: Uair.num_vars(uair)})
   end
 
-  # Every term the predicate obliges as a natural, each once. One naming a cell names
-  # the row its lookup must land on; one over an expression is materialized onto a row
-  # of its own, which only the emission knows.
+  # A term owes its limbs nothing where it is no natural, and they are laid as 0 there.
+  @spec natural(integer() | :error) :: non_neg_integer()
+  defp natural(value) when is_integer(value) and value >= 0, do: value
+  defp natural(_value), do: 0
+
+  # Every number that limbs declared side by side spell, by its cells over the trace.
+  @spec spelled(Uair.t()) :: MapSet.t([non_neg_integer()])
+  defp spelled(uair) do
+    limbs =
+      for {column, width} <- Uair.word_lookups(uair),
+          do: {uair.columns |> Enum.at(column) |> Enum.take(uair.len), width}
+
+    for start <- 0..length(limbs), many <- 1..8, into: MapSet.new() do
+      limbs
+      |> Enum.slice(start, many)
+      |> Enum.reverse()
+      |> Enum.reduce(List.duplicate(0, uair.len), fn {cells, width}, higher ->
+        Enum.zip_with(cells, higher, &(&1 + (&2 <<< width)))
+      end)
+    end
+  end
+
+  # Every term the predicate obliges as a natural, each once.
   @spec naturals(Ast.pred()) :: [Ast.term_t()]
   defp naturals(pred) do
     pred
@@ -675,55 +669,249 @@ defmodule Examples.EUair do
     |> Enum.uniq()
   end
 
-  @doc "A tampered limb must be rejected while its parent value stays unchanged."
+  @doc """
+  A natural has the bits of a cell a statement may hold, so any two such cells compare. The
+  largest proves on Zinc+ and over a field, and one more is refused by its value before
+  anything is proved. A longer trace is spelled in fewer and wider limbs, and from 512 columns
+  on a natural of Zinc+ has fewer bits, near the most that its code then has room for.
+  """
+  @spec a_natural_has_the_bits_of_a_cell() :: [Refusal.t()]
+  example a_natural_has_the_bits_of_a_cell do
+    emitted = fn value, len, shape ->
+      witness = Interpretation.new([List.duplicate(value, len)])
+      Uair.emit(Ast.conj([Ast.natural(Ast.cell(1))]), witness, [], nil, shape)
+    end
+
+    # At 300 columns Zinc+'s code has no room for all 62 bits in every cell of one.
+    for {len, bits, widths} <- [
+          {1, 62, List.duplicate(8, 8)},
+          {300, 56, List.duplicate(9, 7)},
+          {1_000, 55, List.duplicate(11, 5)},
+          {3_000, 52, List.duplicate(13, 4)}
+        ] do
+      {:ok, summed} = emitted.((1 <<< bits) - 1, len, :summed)
+      assert for({_limb, width} <- Uair.word_lookups(summed), do: width) == widths
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(summed)
+    end
+
+    {:ok, split} = emitted.((1 <<< 62) - 1, 200, :split)
+    assert Uair.word_lookups(split) == [{0, 62}]
+    assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(split, prover: :plonky3)
+
+    for {bits, len, shape} <- [{52, 3_000, :summed}, {62, 1, :summed}, {62, 1, :split}] do
+      refusal = {:natural_exceeds_bound, %{value: 1 <<< bits, bits: bits}}
+      assert emitted.(1 <<< bits, len, shape) == {:error, refusal}
+      refusal
+    end
+  end
+
+  @doc """
+  A constant beside its cells may say the most that a natural can be, as the length of the trace
+  does. It has the bits of that then, and so fewer limbs. Else it has those of a cell.
+  """
+  @spec a_constant_narrows_a_natural() :: [Uair.t()]
+  example a_constant_narrows_a_natural do
+    cell = Ast.cell(1)
+
+    for {natural, bits} <- [
+          {Ast.sub(100, cell), 7},
+          {Ast.sub(10_000, Ast.mul(cell, 3)), 14},
+          {Ast.sub(:len, cell), 2},
+          {Ast.sub(:x, 1), 2},
+          {Ast.sub(cell, 1), 62},
+          {Ast.mul(Ast.sub(4, cell), Ast.sub(5, cell)), 62}
+        ] do
+      emitted = fn shape ->
+        Uair.emit(
+          Ast.conj([Ast.natural(natural)]),
+          Interpretation.new([[1, 2, 3]]),
+          [],
+          nil,
+          shape
+        )
+      end
+
+      {:ok, split} = emitted.(:split)
+      assert [{_slack, ^bits}] = Uair.word_lookups(split)
+
+      {:ok, summed} = emitted.(:summed)
+      assert length(Uair.word_lookups(summed)) == ceil(bits / 8)
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(summed)
+      summed
+    end
+  end
+
+  @doc """
+  A clause may say what a cell is at most, as `mod` does of a remainder: by a natural of what it
+  leaves of a constant, or by a sum that comes to one. The cell is a natural of no more bits
+  there, unless another clause states the same natural and says no such thing.
+  """
+  @spec a_clause_narrows_a_natural() :: [Uair.t()]
+  example a_clause_narrows_a_natural do
+    [cell, other] = Enum.map(1..2, &Ast.cell/1)
+    below = &Ast.natural(Ast.sub(&1, cell))
+    digit = Ast.conj([Ast.natural(cell), below.(999)])
+    parts = Ast.eq(Ast.add(Ast.add(cell, 1), other), 1000)
+
+    for {pred, rows, limbs} <- [
+          {digit, [[0, 999], [0, 0]], 2 + 2},
+          {Ast.conj([Ast.natural(Ast.add(cell, 1)), below.(254)]), [[0, 254], [0, 0]], 1 + 1},
+          {Ast.conj([parts, Ast.natural(cell), Ast.natural(other)]), [[0, 999], [999, 0]], 2 + 2},
+          {Ast.conj([Ast.eq(Ast.sub(cell, other), 5), Ast.natural(cell)]), [[5, 9], [0, 4]], 8},
+          {Ast.disj([digit, Ast.conj([Ast.natural(cell), below.(9)])]), [[0, 999], [0, 0]], 5},
+          {Ast.disj([digit, Ast.conj([Ast.natural(cell), Ast.eq(other, 1)])]),
+           [[0, 1000], [0, 1]], 8 + 2}
+        ] do
+      {:ok, uair} = Uair.emit(pred, Interpretation.new(rows))
+      assert length(Uair.word_lookups(uair)) == limbs
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair)
+      uair
+    end
+  end
+
+  @doc """
+  A lookup ranges over every column, so the cells of a selection that a column does not take are
+  overwritten with the table. A natural of those cells is cut from what they hold by then.
+  """
+  @spec an_untaken_selection_is_filled_first() :: [Uair.t()]
+  example an_untaken_selection_is_filled_first do
+    [one, two, three] = Enum.map(1..3, &Ast.cell/1)
+    selected = Ast.conj([Ast.eq(one, 1), {:permutes, [two, three], [1, 2]}])
+    read = Ast.conj([Ast.eq(one, 2), Ast.natural(two), Ast.natural(Ast.add(two, 1))])
+    pred = Ast.disj([selected, read])
+    witness = Interpretation.new([[1, 2], [2, 5], [1, 7]])
+
+    for {shape, prover} <- [summed: :zinc_plus, split: :plonky3] do
+      {:ok, uair} = Uair.emit(pred, witness, [], nil, shape)
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair, prover: prover)
+      uair
+    end
+  end
+
+  @doc """
+  From 2^13 columns on a column's number takes two limbs. A pointer is equated to them on the
+  cube's last row too, which the program skips, by the row before.
+  """
+  @spec a_pointer_of_a_long_trace_has_two_limbs() :: Uair.t()
+  example a_pointer_of_a_long_trace_has_two_limbs do
+    down = Enum.to_list((2 ** 13)..1//-1)
+    witness = Interpretation.new([Enum.reverse(down), down, down])
+    {:ok, uair} = Uair.emit(Ast.eq(Ast.cell(1, 2), Ast.cell(3)), witness)
+
+    [{_pointer, [{low, 13}, {_high, 13}]}, {_slack, [{_, 13}, {_, 13}]}] = uair.limbs
+    before = 2 ** Uair.num_vars(uair) - 2
+    assert Enum.all?(Uair.evaluate(uair, before), &(&1 == 0))
+
+    forged = List.update_at(uair.columns, low, &List.update_at(&1, -1, fn limb -> limb + 1 end))
+    refute Enum.all?(Uair.evaluate(%{uair | columns: forged}, before), &(&1 == 0))
+    uair
+  end
+
+  @doc """
+  A comparison that fails leaves a slack below zero, and the limbs can spell the number it is
+  modulo a power of two past them. Zinc+ holds a spelling over the integers, where the two are
+  not the same, for a slack that is a cell of the witness as for one that is an expression.
+  """
+  @spec a_slack_below_zero_is_not_its_word() :: [Refusal.t()]
+  example a_slack_below_zero_is_not_its_word do
+    cell =
+      Ast.conj([
+        Ast.eq(Ast.cell(1), Ast.add(Ast.cell(2), Ast.cell(3))),
+        Ast.natural(Ast.cell(3))
+      ])
+
+    expression = Ast.conj([Ast.natural(Ast.sub(Ast.cell(1), Ast.cell(2)))])
+
+    for pred <- [cell, expression], len <- [1, 300, 1_100] do
+      paid = for cell <- [1000, 900, 100], do: List.duplicate(cell, len)
+      {:ok, uair} = Uair.emit(pred, Interpretation.new(paid))
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair)
+
+      # A price of 1001 against the 1000 paid.
+      cells = for {row, cell} <- [{2, 1001}, {3, -1}], c = column(uair, row), do: {c, cell}
+      limbs = for {limb, width} <- Uair.word_lookups(uair), do: {limb, (1 <<< width) - 1}
+
+      forged =
+        Enum.reduce(cells ++ limbs, uair.columns, fn {column, cell}, acc ->
+          List.update_at(acc, column, fn cells -> List.duplicate(cell, length(cells)) end)
+        end)
+
+      assert {:error, {:verifier_rejected, %{said: said}} = refusal} =
+               Prover.prove_uair(%{uair | columns: forged}, unchecked: true)
+
+      assert said =~ "AssertZero"
+      refusal
+    end
+  end
+
+  @doc """
+  A lookup ranges over a column whatever clause a row takes, so a comparison past the bits of a
+  natural is laid as 0 where its clause is not taken, and refused by name where it is.
+  """
+  @spec a_clause_not_taken_bounds_nothing() :: Refusal.t()
+  example a_clause_not_taken_bounds_nothing do
+    worth = Ast.mul(Ast.cell(2), Ast.cell(3))
+
+    sale =
+      Ast.disj([
+        Ast.eq(Ast.cell(1), 1),
+        Ast.conj([Ast.eq(Ast.cell(1), 0), Ast.natural(Ast.sub(worth, 1000))])
+      ])
+
+    [signed, priced] = for by <- [1, 0], do: Interpretation.new([[by], [1 <<< 40], [1 <<< 40]])
+    assert Semantics.valid?(sale, signed) and Semantics.valid?(sale, priced)
+
+    # The clause that is taken may read a column back, which the emitter guards.
+    counted =
+      Ast.disj([
+        Ast.conj([Ast.natural(Ast.cell(1)), Ast.natural(Ast.sub(9, Ast.cell(1)))]),
+        Ast.eq(Ast.cell(1), Ast.add(Ast.at(1, :x, 1, -1), 1000))
+      ])
+
+    for {pred, witness} <- [{sale, signed}, {counted, Interpretation.new([[5, 1005]])}] do
+      {:ok, uair} = Uair.emit(pred, witness)
+      assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(uair)
+    end
+
+    assert {:error, {:natural_exceeds_bound, %{bits: 62}} = refusal} = Uair.emit(sale, priced)
+    refusal
+  end
+
+  @doc "A tampered limb must be rejected while the value it spells stays unchanged."
   @spec changing_only_a_limb_is_refused() :: Uair.t()
   example changing_only_a_limb_is_refused do
     uair = slacked_trace()
-    assert [{bounded, [low | _]} | _] = uair.limbs
-    original_parent = Enum.at(uair.columns, bounded)
-    original_limb = Enum.at(uair.columns, low)
-
-    changed =
-      List.update_at(uair.columns, low, fn cells ->
-        List.update_at(cells, 0, &rem(&1 + 1, 256))
-      end)
-
-    assert changed != uair.columns
-    assert Enum.at(changed, bounded) == original_parent
-    assert Enum.at(changed, low) != original_limb
+    [{low, 8} | _] = Uair.word_lookups(uair)
+    changed = List.update_at(uair.columns, low, &List.replace_at(&1, 0, 14))
+    assert uair.columns -- changed == [Enum.at(uair.columns, low)]
     forged = %{uair | columns: changed}
     assert {:error, _reason} = Prover.prove_uair(forged)
     forged
   end
 
-  @doc "A limb outside the Word(8) table must be rejected."
-  @spec a_limb_above_255_is_refused() :: Uair.t()
+  @doc """
+  A limb outside the Word(8) table must be rejected, in the padding too: the table ranges over
+  the whole column. Inside it a limb of the last row says nothing, as no column of the trace is
+  there.
+  """
+  @spec a_limb_above_255_is_refused() :: [Uair.t()]
   example a_limb_above_255_is_refused do
     uair = slacked_trace()
-    assert [{_bounded, [low | _]} | _] = uair.limbs
-    changed = List.update_at(uair.columns, low, &List.replace_at(&1, 0, 256))
-    forged = %{uair | columns: changed}
-    assert {:error, _reason} = Prover.prove_uair(forged)
-    forged
+    [{low, 8} | _] = Uair.word_lookups(uair)
+
+    changed = fn row, limb ->
+      %{uair | columns: List.update_at(uair.columns, low, &List.replace_at(&1, row, limb))}
+    end
+
+    assert {:ok, %Prover.Report{}, _id} = Prover.prove_uair(changed.(-1, 255))
+
+    for row <- [0, -1] do
+      forged = changed.(row, 256)
+      assert {:error, _reason} = Prover.prove_uair(forged)
+      forged
+    end
   end
 
-  @doc "A tampered final padded row limb must be rejected."
-  @spec a_final_row_limb_tamper_is_refused() :: Uair.t()
-  example a_final_row_limb_tamper_is_refused do
-    uair = slacked_trace()
-    assert [{bounded, [low | _]} | _] = uair.limbs
-    last = length(Enum.at(uair.columns, low)) - 1
-    original_parent = Enum.at(uair.columns, bounded)
-
-    changed =
-      List.update_at(uair.columns, low, fn cells ->
-        List.update_at(cells, last, &rem(&1 + 1, 256))
-      end)
-
-    assert Enum.at(changed, bounded) == original_parent
-    assert Enum.at(changed, low) != Enum.at(uair.columns, low)
-    forged = %{uair | columns: changed}
-    assert {:error, _reason} = Prover.prove_uair(forged)
-    forged
-  end
+  @spec column(Uair.t(), pos_integer()) :: non_neg_integer() | nil
+  defp column(uair, row), do: Enum.find_index(uair.rows, &(&1 == row))
 end

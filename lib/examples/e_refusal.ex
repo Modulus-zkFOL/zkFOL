@@ -56,6 +56,7 @@ defmodule Examples.ERefusal do
       {:field_too_narrow, %{said: "an atom can pass the field's modulus"}},
       {:head_not_a_column, %{head: {:add, 1, 1}}},
       {:heap_exhausted, %{said: "the derivation exceeded 256000000 heap words"}},
+      {:natural_exceeds_bound, %{value: Integer.pow(2, 62), bits: 62}},
       {:no_answer, %{relation: :fib}},
       {:no_answer, %{}},
       {:no_relations, %{}},

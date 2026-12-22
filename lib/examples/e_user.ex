@@ -16,7 +16,6 @@ defmodule Examples.EUser do
   alias Zkfol.Phi
   alias Zkfol.Pipeline
   alias Zkfol.Prover
-  alias Zkfol.Refusal
   alias Zkfol.Semantics
   alias Zkfol.Statement
   alias Zkfol.Witness
@@ -255,9 +254,9 @@ defmodule Examples.EUser do
     statement
   end
 
-  @doc "A guard's slack past 32 bits is a natural all the same; only its limbs refuse it."
-  @spec a_slack_cannot_outgrow_its_word() :: Refusal.t()
-  example a_slack_cannot_outgrow_its_word do
+  @doc "A guard may leave a slack past a 32 bit word, however small the cells of the walk."
+  @spec a_guard_reaches_past_a_word() :: Statement.t()
+  example a_guard_reaches_past_a_word do
     wide =
       rel do
         wide(1, 1)
@@ -273,19 +272,15 @@ defmodule Examples.EUser do
 
     {:ok, statement, _trace} = Pipeline.run(plain(), %Statement{rels: [wide], args: [3]})
     witness = Statement.witness(statement)
+    assert witness |> Interpretation.rows() |> List.flatten() |> Enum.max() == 3
 
-    cells = witness |> Interpretation.rows() |> List.flatten()
-    assert Enum.min(cells) >= 0
-    assert Enum.max(cells) < 2 ** 32
-
-    assert {:error, {:verifier_rejected, %{said: said}} = refused} =
+    assert {:ok, %Prover.Report{}, _id} =
              Prover.prove(Statement.pred(statement), witness,
                claims: Statement.claims(statement),
                name: :wide_slack
              )
 
-    assert said =~ "AssertZero"
-    refused
+    statement
   end
 
   @spec power(non_neg_integer()) :: Statement.t()

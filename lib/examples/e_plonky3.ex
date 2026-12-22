@@ -78,7 +78,7 @@ defmodule Examples.EPlonky3 do
   @spec private_spend() :: [Prover.Report.t()]
   example private_spend do
     spends =
-      for {signed, height} <- [{1, 99}, {0, 100}, {0, 1_000_000}] do
+      for {signed, height} <- [{1, 99}, {0, 100}, {1, 10_000_000_000}, {0, 10_000_000_000}] do
         proved(timelock(),
           args: [1_000, 1_000, signed, height],
           public: [1, 2],

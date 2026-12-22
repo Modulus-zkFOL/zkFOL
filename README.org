@@ -114,7 +114,9 @@ stands for, and build the proof:
 
 =contract= holds the commitment the box carries and the rule, facts and
 proof that open it.  The node works out the facts from the transaction
-itself, so nobody can claim a signature that is not there.
+itself, so nobody can claim a signature that is not there.  A comparison
+takes any two facts, up to 2^62 apart, so a rule can weigh whole amounts
+in the smallest unit of a coin.
 =Examples.EContract= has larger contracts, including an escrow and a
 vesting schedule, and the docs explain how to [[https://docs.moduluszk.io/using/box-contracts][put them on the testnet]].
 
@@ -262,9 +264,9 @@ what each rests on.  halo2 took 4,911 ms and makes the smallest proofs,
 9.7 kB.
 
 The provers in this repository, on the same kind of machine a day later:
-Plonky3 took 132 ms on Goldilocks and 519 ms in private, and half of that
-when built for the machine's own processor, as shown below.  Zinc+ took
-2,665 ms, since here it still proves the older shape.
+Plonky3 took 88 ms on Goldilocks and 513 ms in private, and about half of
+that when built for the machine's own processor, as shown below.  Zinc+
+took 1,822 ms, since here it still proves the older shape.
 
 * Use it in your project
 

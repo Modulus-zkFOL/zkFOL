@@ -9,7 +9,6 @@ defmodule Examples.EContract do
 
   import Bitwise
   import ExUnit.Assertions
-  import Zkfol.Prims, only: [mod: 0]
 
   alias Zkfol.Context
   alias Zkfol.Contract
@@ -61,10 +60,6 @@ defmodule Examples.EContract do
   that can be spent in its turn, and the last payment alone is not exactly `cap`: it is
   over or under by less than `floor`.
 
-  The amounts are past a word, so `v < cap + floor` cannot be a guard: a guard's slack
-  is one 32 bit lookup. `mod/4` is the comparison that reaches. It holds only when its
-  first argument is a quotient word and a remainder word, which is `0 <= e < 2^64`.
-
   A digest is eight parameters, and saying two of them agree is eight equations. The
   surface has no word for that, so those are appended as the goals they are.
   """
@@ -76,13 +71,13 @@ defmodule Examples.EContract do
           h >= nx
           bv = ^cap
           v = av + bv
-          mod(av - ^floor, 4_294_967_296, _)
+          av >= ^floor
           anx = nx + ^period
         end
 
         vest(h, v, nx, av, anx, bv) do
           h >= nx
-          mod(^(cap + floor - 1) - v, 4_294_967_296, _)
+          v < ^(cap + floor)
           av = v
         end
       end
@@ -313,7 +308,8 @@ defmodule Examples.EContract do
   moves whoever sends it. The second clause does not read `s`, and the node writes it
   all the same: 0 for a spend nobody signed, and that is the statement the proof is
   made at. So whether a key signed is part of what was proved, wanted or not, and a
-  proof made for the unsigned spend is not one for the same spend signed.
+  proof made for the unsigned spend is not one for the same spend signed. The first does
+  not read `h`, which may stand as far past 100 as a number goes and hinders no signer.
   """
   @spec a_signature_asked_about_is_not_always_needed() :: [Contract.t()]
   example a_signature_asked_about_is_not_always_needed do
@@ -334,7 +330,9 @@ defmodule Examples.EContract do
              solve(late, [@held, @held, 0, 99])
 
     spends =
-      for context <- [[@held, @held, 1, 99], [@held, @held, 0, 100]] do
+      for {s, h} <- [{1, 99}, {1, 10_000_000_000}, {0, 10_000_000_000}, {0, 100}] do
+        context = [@held, @held, s, h]
+
         {:ok, contract} =
           Contract.build(solved(late, context),
             v: {:value, :self},
@@ -625,8 +623,7 @@ defmodule Examples.EContract do
   on either side of `cap + floor`, where a box stops continuing and starts closing.
 
   One below it the box closes and does not continue; at it the box continues, leaving
-  exactly the floor, and does not close. The amounts are compared across far more than
-  2^32 both ways, so what refuses is `mod/4` and not a slack that happened to fit a word.
+  exactly the floor, and does not close.
   """
   @spec the_inequalities_hold_at_their_edges() :: Refusal.t()
   example the_inequalities_hold_at_their_edges do

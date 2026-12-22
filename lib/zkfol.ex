@@ -9,6 +9,7 @@ defmodule Zkfol do
   alias Zkfol.Lang
   alias Zkfol.Log
   alias Zkfol.Pipeline
+  alias Zkfol.Plonky3
   alias Zkfol.Prover
   alias Zkfol.Query
   alias Zkfol.Refusal
@@ -28,13 +29,28 @@ defmodule Zkfol do
     end
   end
 
-  @doc "I am the whole act: define, run, verdicts, prove, receipt."
+  @doc """
+  I am the whole act: define, run, verdicts, prove, receipt.
+
+  `prover:` is who proves, a `t:Zkfol.Prover.choice/0`: Zinc+ unless it says `:plonky3` or,
+  with settings, `{:plonky3, field: :koala_bear, private: true}`. An option nobody takes is
+  raised before anything runs.
+  """
   @spec compile(target(), keyword()) :: Log.Run.t()
   def compile(target, opts \\ []), do: taken(target, opts, :compile)
 
   @doc "I am the act up to emit: define, run, verdicts, emit, a receipt with no proof."
   @spec emit(target(), keyword()) :: Log.Run.t()
   def emit(target, opts \\ []), do: taken(target, opts, :emit)
+
+  @doc """
+  I am the verifier's door: a field prover's statement and proof, the bytes a report
+  carries and nothing else, answered with what they establish.
+
+  Take the statement from someone you trust, not from the prover: it says what is proved.
+  """
+  @spec verify(binary(), binary()) :: {:ok, Plonky3.Proven.t()} | {:error, Refusal.t()}
+  defdelegate verify(statement, proof), to: Plonky3
 
   @spec taken(target(), keyword(), Log.Args.entry()) :: Log.Run.t()
   defp taken(target, opts, entry) do
@@ -106,7 +122,7 @@ defmodule Zkfol do
     {pipeline, opts} = Keyword.pop(opts, :pipeline, Pipeline.default())
     {name, opts} = Keyword.pop_lazy(opts, :name, fn -> named(statement) end)
     {public, opts} = Keyword.pop(opts, :public, [])
-    args = %Log.Args{statement: statement, entry: entry, opts: opts}
+    args = %Log.Args{statement: statement, entry: entry, opts: Prover.validate!(opts)}
     define = Log.push({:define, name, pipeline, public, args})
 
     outcome = Pipeline.run(pipeline, statement, basedon: define)
@@ -146,8 +162,11 @@ defmodule Zkfol do
   end
 
   @spec emitted(Statement.t(), keyword()) :: {:ok, nil} | {:error, Refusal.t()}
-  defp emitted(final, _opts) do
-    with {:ok, _uair} <- Uair.emit(Statement.pred(final), Statement.witness(final)),
+  defp emitted(final, opts) do
+    shape = opts |> Keyword.get(:prover, :zinc_plus) |> Prover.shape()
+
+    with {:ok, _uair} <-
+           Uair.emit(Statement.pred(final), Statement.witness(final), [], nil, shape),
          do: {:ok, nil}
   end
 

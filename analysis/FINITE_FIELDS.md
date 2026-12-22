@@ -1162,7 +1162,8 @@ This appendix explains the Zinc+ and zkFOL terms used in the paper.
 
 ## Appendix E. Implementation notes for zkFOL
 
-These notes concern zkFOL's implementation of the constraint shape of Section 3.4.
+These notes concern zkFOL's implementation of the constraint shape of Section 3.4. The compiler now
+emits it when asked, as `Zkfol.Uair.Split`, and its Plonky3 prover takes it.
 
 **Wire format and verifiers.** The split with clause selectors, without booleanity, needs no
 wire-format change. Verifiers must run the multi-root interpreter, however, since zkFOL 0.7.0
@@ -1170,8 +1171,8 @@ refuses a program that leaves more than one root (zkFOL
 `native/zkfol_zinc_plus/src/runtime.rs:235-237`).
 
 **Examples and views.** It would be better for examples that assert exact shapes (degree 4, 107 ops,
-6 and 11 columns) to assert relations, and the Glamorous Toolkit (GT) face would have to display
-selector rows ({:sel, n}).
+6 and 11 columns) to assert relations. The Glamorous Toolkit (GT) face shows the selector rows as s1,
+s2 and so on.
 
 **Statement versions.** A statement-version policy is an open design decision for zkFOL, and it has
 to be settled before protocol bit columns are carried. The prototype's version 3 is a sketch.

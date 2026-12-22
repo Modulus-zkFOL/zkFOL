@@ -17,6 +17,7 @@ defmodule Zkfol.Uair.Wire do
   - `encode/1` writes a UAIR as the statement bytes.
   - `digest/1` is the commitment those bytes earn.
   - `commitment/1` is `digest/1` of `encode/1`, which is what a box carries.
+  - `payload/1` is what a prover over a field is handed: those bytes and the witness columns.
 
   ### The format
 
@@ -40,6 +41,9 @@ defmodule Zkfol.Uair.Wire do
       reads         n x (u32 value_row, bit_rows, u32 result_row)
       public        num_public x 2^num_vars cells, column major, i64 each, uncounted
                     because num_public and num_vars already say how many there are
+
+  The program is postfix, and every value it leaves on its stack is a constraint: the one of a
+  summed UAIR, which is the kind a box commits to, or the several of a split one.
 
   Version 1 was this format on zkFOL 0.5.0: a lookup carried a chunk width after its
   table width, and there were no permuted groups. The first eighteen bytes, which are
@@ -94,9 +98,24 @@ defmodule Zkfol.Uair.Wire do
   @spec digest(binary()) :: binary()
   def digest(bytes), do: :crypto.hash(:sha256, bytes)
 
-  @doc "I am the commitment `uair`'s statement earns."
+  @doc "I am the commitment `uair`'s statement earns; only a summed one has a proof to open it."
   @spec commitment(Uair.t()) :: {:ok, binary()} | {:error, Refusal.t()}
-  def commitment(uair = %Uair{}), do: with({:ok, bytes} <- encode(uair), do: {:ok, digest(bytes)})
+  def commitment(uair = %Uair{}) do
+    with :ok <- Uair.shaped(uair, :summed),
+         {:ok, bytes} <- encode(uair),
+         do: {:ok, digest(bytes)}
+  end
+
+  @doc """
+  I am what a prover over a field is handed of a split `uair`: the statement bytes, and the
+  witness columns they leave out, each `2^num_vars` cells that fit an i64.
+  """
+  @spec payload(Uair.t()) :: {:ok, {binary(), [[integer()]]}} | {:error, Refusal.t()}
+  def payload(uair = %Uair{}) do
+    with :ok <- Uair.shaped(uair, :split),
+         {:ok, bytes} <- encode(uair),
+         do: {:ok, {bytes, Enum.drop(uair.columns, uair.num_public)}}
+  end
 
   ############################################################
   #                   Private Implementation                 #

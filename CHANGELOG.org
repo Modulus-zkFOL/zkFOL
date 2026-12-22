@@ -1,3 +1,24 @@
+* zkFOL Plus, unreleased
+** Features
+- ~prover: :plonky3~ proves a statement over a prime field, Goldilocks or
+  KoalaBear, at 100 proven bits of security or more, and
+  ~prover: {:plonky3, private: true}~ hides the numbers in its witness.
+  Zinc+ stays the default, and its statements are the same bytes as
+  before.
+- ~Zkfol.verify/2~ checks a field proof from its two byte strings and says
+  what it establishes.
+- ~Zkfol.Uair.emit/5~ takes the shape of the constraints: ~:summed~, the
+  one Zinc+ takes, or ~:split~, one constraint per conjunct with a selector
+  per branch. A public value of a split statement opens that value alone.
+** Changes
+- ~Zkfol.Uair.evaluate/2~ returns a value per constraint.
+- An option that the prover does not take is raised before anything runs.
+  It used to be dropped without a word.
+- A second Rust crate builds with the project, and
+  ~config :zkfol, plonky3: false~ leaves it out.
+** Dependencies
+- Plonky3 ~0d80373~, on Rust 1.97.0.
+
 * V0.7.0
 ** Features
 - Explicit array dimensions with ~array(dimensions, value)~; shared

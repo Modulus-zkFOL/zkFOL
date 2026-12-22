@@ -76,7 +76,8 @@ defmodule Zkfol.ZincPlus do
   def pcs_params, do: Zkfol.ZincPlus.Native.pcs_params()
 
   @doc """
-  I queue the UAIR with the prover fitting its magnitude and return an id.
+  I queue the UAIR with the prover fitting its magnitude and return an id. The one I take is
+  summed: its statement is the one a box commits to, and the NIF reads one root.
 
   `export: prefix` writes the statement to `prefix.json` and the proof to `prefix.proof`, for
   `priv/native/zkfol_verify`. Zinc+ is not zero-knowledge: the proof reveals part of the witness.
@@ -90,7 +91,8 @@ defmodule Zkfol.ZincPlus do
     values = List.flatten(uair.columns)
     reads = reads(uair.mode)
 
-    with :ok <- unclaimed(reads, uair.num_public),
+    with :ok <- Uair.shaped(uair, :summed),
+         :ok <- unclaimed(reads, uair.num_public),
          :ok <- if(Keyword.get(opts, :unchecked, false), do: :ok, else: fits(uair.columns)) do
       queued =
         Zkfol.ZincPlus.Native.prove_fol(

@@ -1,8 +1,9 @@
 # Zkfol
 
 zkFOL in Elixir: the logic of *Integer SNARKs for First-Order Logic* (Gabbay–Mendelsohn),
-arithmetised to a uniform AIR and proved through Zinc+. A single Elixir application
-drives the Zinc+ prover **in-process via a Rustler NIF** (not an external runner).
+arithmetised to a uniform AIR and proved through Zinc+, or over a prime field through
+Plonky3. A single Elixir application drives both provers **in-process via Rustler NIFs**
+(not an external runner).
 
 ## Conventions (source of truth — read them)
 
@@ -21,8 +22,9 @@ them; do not rely on paraphrase (they evolve):
 
 ## Build / test / run
 
-- `mix compile` — compiles Elixir + the Rust NIF (`native/zkfol_zinc_plus`, rustler).
-  The NIF build is slow; avoid needless recompiles.
+- `mix compile`: compiles Elixir + the Rust NIFs (`native/zkfol_zinc_plus` and
+  `native/zkfol_plonky3`, rustler, each on the toolchain its crate pins). The NIF builds
+  are slow; avoid needless recompiles.
 - `mix test` — runs the examples as tests (`test/examples_test.exs` wires each
   `Examples.E<Module>` in via `use ExExample.ExUnit`).
 - `mix dialyzer` — type check.
@@ -57,18 +59,22 @@ stops at `Derived`; only proving needs the lowering, which is why it runs last:
   `Zkfol.Facts` reads order-2 descriptors; `Zkfol.Doubling` rewrites recurrences to a
   log-depth kernel.
 - `Zkfol.Witness` — runs the statement via `Al.derived`; the derivation is the answer.
-- `Zkfol.Uair` — `emit/3` translates a Solved statement to Figure 2 over committed
+- `Zkfol.Uair`: `emit/5` translates a Solved statement to Figure 2 over committed
   columns; `Zkfol.Prover` proves it on Zinc+. Mode is a sum: `Uair.Plain | Composed`
   (`Composed` = Section 4 lowering for unscheduled pointers; its reads prove
   natively on Zinc+'s pointer query).
-- `Zkfol` — the front door: `compile/2` / `emit/2`, journalling the whole act.
+- `Zkfol.Plonky3`: the prover over a prime field, for `prover: :plonky3`. It takes the split
+  shape (`Uair.emit/5`), answers its caller with statement and proof bytes, and verifies
+  from those alone. Its crates are `native/zkfol_plonky3` and `native/zkfol_field`.
+- `Zkfol`: the front door, `compile/2` / `emit/2`, journalling the whole act, and
+  `verify/2` for a field prover's bytes.
 
 Cross-cutting: `Zkfol.Ast` (the algebra, Figure 2), `Zkfol.Refusal` (typed refusals —
 `{reason, detail}`, never string errors), `Zkfol.Log` (the command log = the only durable
 state, mnesia; `application.ex` runs `Log.setup` + the `Prover`), `Zkfol.Interpretation`/
 `Semantics` (the witness oracle: an interpretation is Def 2.16's matrix over N, `eval` is
 Figure 3 with `:error` for the undefined cell, `valid?/2` the judgement), `Zkfol.ZincPlus`
-(the NIF boundary). Machinery ships only with a producer: the BitPoly `Lookup` mode and
+(Zinc+'s NIF boundary). Machinery ships only with a producer: the BitPoly `Lookup` mode and
 `Zkfol.Range` were removed until an emitter exists; their return paths are documented.
 
 `src/` is a **Glamorous Toolkit** Tonel package (live views over a uair, the pipeline as

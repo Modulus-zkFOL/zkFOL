@@ -1,7 +1,18 @@
 # Where a Zinc+ proof's bytes go
 
-Measured 2026-09-13 on this checkout, against zinc-plus
-`b87cbc7cdfa226821a7dfb43b0530699b803be9f` (cargo git dep, `mariari/zinc-plus`).
+> **Note, 23 December 2026.** This is a record of Zinc+ proofs measured between September and
+> December 2026, up to zkFOL 0.7.0. The Zinc+ dependency is now `Modulus-zkFOL/zinc-plus` at
+> `ad21f9e`, and the commands below run against it. The comparison change in
+> [CHANGELOG.org](../CHANGELOG.org) has since given new statement bytes, and so new sizes, to every
+> rule with a comparison, `natural`, `mod` or `all_distinct` in it, or a read at a computed
+> position. That covers most of the real statements in Sections 2c and 2d. For example, the vesting
+> rule went from 10,585 to 7,117 bytes, and the escrow's proof from 59,816 to 75,605 bytes. The size
+> model and the commitment shape described here are still the ones Zinc+ uses. For the proof sizes of
+> all the provers today, see the tables in the main [README](../README.org).
+
+First measured on 2026-09-13, against zinc-plus
+`b87cbc7cdfa226821a7dfb43b0530699b803be9f`, which was then a cargo git dependency on
+`mariari/zinc-plus`. Sections 2c and 2d name the later versions they were measured on.
 
 Host: Intel Xeon @ 2.10GHz, 4 cores, 15 GiB, Linux 6.18.44-fc-v24, rustc 1.91.0,
 cargo profile `release`. The compiler is 1.91.0 and not the 1.94.1 this host
@@ -217,7 +228,9 @@ admission and expensive verification, which is a zip bomb with extra steps.
 Pricing has to follow the decompressed length, under a hard cap checked during
 decompression, or the format has to stay raw and compression has to live in
 transport where consensus never sees it. That is a consensus format decision,
-not an implementation detail.
+not an implementation detail. The Modulus node has since taken the first course:
+it prices a spend by the inflated length of its proof, under a cap it checks while
+inflating.
 
 ## 2c. On real predicates the ratio runs 1.86x to 10.8x, and it decays with depth
 
@@ -233,8 +246,8 @@ already stopped saying anything about a real one.
 So this measures the real bytes. `analysis/dump_uairs.exs` writes each
 predicate's UAIR out exactly as the NIF receives it; the Rust test
 `how_far_a_real_proof_compresses` reads those dumps back, proves each one and
-squeezes the proof it produced. Both halves are checked in, so the table is
-reproducible rather than reported.
+squeezes the proof it produced. Both halves are checked in, so the table can be
+reproduced at the version it was measured on.
 
 The proving path is the production one: the test calls the same `run/4` that
 `verdict/1` calls off the prover thread, with the same `None` row length, so the
@@ -291,25 +304,22 @@ Rows are not the only axis: the doubled kernel is sixteen rows and 38 columns
 and already costs 54546 deflated, so a wide, shallow predicate can reach the
 wall as fast as a narrow, deep one. What the sweep pins down is the boundary
 for one real shape, which is one more than was known before, not a formula.
-Either way it is a hard boundary on what a Modulus contract can be, and it
-should be stated as one rather than left as a compression ratio someone might
-hope moves.
+Either way it is a hard boundary on what the input's proof field can carry, and
+it should be stated as one rather than left as a compression ratio someone might
+hope moves. The Modulus node has since built version 2, which carries a larger
+proof in the block's own proofs section.
 
-### The node's inflate cap is already below a real proof
+### The node's fixed inflate cap was below a real proof, and is gone
 
-`ProofCompression.MaxInflatedBytes` is 256 KiB, sized against the largest proof
-then measured, 140880 bytes, with the cap's own docstring calling it "where
-inline stops being the right answer". The doubled `fibonacci`
-kernel proves at 269790 bytes raw. That is 7646 bytes over the cap, so the node
-would deflate the proof into the field successfully, then refuse to inflate it
-on the way back out.
+When this was measured, the node's `ProofCompression.MaxInflatedBytes` was
+256 KiB, sized against the largest proof then measured, 140880 bytes. The
+doubled `fibonacci` kernel proved at 269790 bytes raw. That was 7646 bytes over
+the cap, so the node would have deflated the proof into the field successfully,
+then refused to inflate it on the way back out.
 
-The cap is a consensus parameter, so this is a report, not a change. The two
-ways out are not equivalent: raising the cap widens the zip-bomb window, while
-pricing the spend by the inflated length under a streaming cap closes it
-without a magic number. That decision belongs with the version 2 format
-decision, since both are answering the same question about what a proof is
-allowed to cost.
+The node has since removed that constant. It prices a spend by the inflated
+length of its proof, counts the bytes as it inflates them, and stops at the most
+that a block's cost limit can pay for.
 
 ## 2d. zkFOL 0.7.0 moves the real proofs again, in both directions
 
@@ -351,9 +361,12 @@ they committed 6 and 7. Raw sizes move by a few percent either way up to 512
 trace rows, and `registers mod` is 15% larger at 1024. Deflated sizes go up at
 every length: for `registers mod` by 17% at 64 trace rows and 7% at 512.
 
-**The inline limit on `registers mod` is still 512 trace rows, with less room.**
-512 rows deflates to 62542 bytes, 2993 under the field, where it had 7122 to
-spare. 1024 rows is over on both lines.
+**On `registers mod`, 512 trace rows is still the longest that fits, with less
+room.** `fibonacci(256)`, the statement measured at 512 rows, deflates to 62542
+bytes, 2993 under the field, where it had 7122 to spare. A longer derivation
+fills more of the same 512 rows, so its proof compresses less and can go over
+the field. That makes 512 rows an upper limit and not a guarantee. 1024 rows is
+over on both lines.
 
 The statements a Modulus contract makes are eight rows deep and behave like the
 second group. Measured from `Zkfol.Contract.build/3` on both lines, same host,
@@ -530,8 +543,8 @@ first-order logic* (Journal of Applied Logics 12:6), is a front end paper and
 says so: Remark 5.1.3(1), "The scheme above is not succinct: the prover has to
 communicate all of `s(evl)` to the verifier". It defers the cryptographic
 scheme to future work and, in Remark 6.1.1(1), points at Zinc (ePrint
-2025/316) as the candidate, which is what this repo already runs. So it
-contains no unclaimed size win.
+2025/316) as the candidate. This repository runs Zinc's successor, Zinc+, as its
+default prover, so the paper contains no unclaimed size win for it.
 
 Its Remark 6.2.1 cost model is still worth reading against the numbers above,
 because it is the same shape: rows are cheap, width costs, and width is

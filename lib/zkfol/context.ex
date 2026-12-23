@@ -5,8 +5,8 @@ defmodule Zkfol.Context do
 
   A fact is one number. The node computes it from the transaction it is validating and
   writes it into the statement itself, so a spender never supplies one. A 32 byte value
-  is eight facts, one per big-endian 32 bit word, most significant first, because a
-  comparison's slack is one 32 bit word and a cell is narrower than 64 bits.
+  is eight facts, one per big-endian 32 bit word, most significant first, because a cell
+  is narrower than 64 bits.
 
   ### Public API
 

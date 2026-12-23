@@ -3,11 +3,13 @@
 //! Run with `cargo test --release`: in a debug build Plonky3's own prover checks every
 //! constraint and panics at a forged trace, and here the verdict has to be the verifier's.
 
+use std::collections::HashMap;
+
 use rand::RngExt;
 use zkfol_field::Bound;
 
 use super::*;
-use crate::layout::Layout;
+use crate::layout::{Layout, Table};
 
 #[path = "../../zkfol_field/tests/support/mod.rs"]
 mod support;
@@ -69,11 +71,11 @@ fn honest_statements_prove_and_verify() {
                     assert_eq!(verify(&statement, &proof), Ok(()), "{name}");
                     assert_eq!(Some(statement), stated(&fixture, &options), "{name}");
                 }
-                // A cell of 62 or of 33 bits is no element of a 31-bit field, and 33 are one
+                // A cell of 62, 41 or 33 bits is no element of a 31-bit field, and 33 are one
                 // more than a private proof gives each side of a product on Goldilocks.
                 Err(refusal) => {
                     let long = match fixture.name {
-                        "fib_regs_89" => options.field == Field::KoalaBear,
+                        "fib_regs_89" | "paid_2p40" => options.field == Field::KoalaBear,
                         "power_2p32" => options.field == Field::KoalaBear || options.private,
                         _ => false,
                     };
@@ -147,7 +149,7 @@ fn the_verifier_refuses_every_forged_trace() {
             }
         }
     }
-    assert_eq!(refused, 108);
+    assert_eq!(refused, 94);
 }
 
 /// Change one cell of each column on the last row, which no root holds on, and one anywhere:
@@ -189,7 +191,7 @@ fn the_verifier_refuses_every_forged_auxiliary_column() {
         counts[from] -= 1;
         counts[from + 1] += 1;
     }
-    let cases: [(&str, &str, Tamper); 7] = [
+    let cases: [(&str, &str, Tamper); 8] = [
         ("a copy past the end", "power_2p32", |layout, columns| {
             columns[layout.copies[0].column][64 - 32] = 1;
         }),
@@ -203,6 +205,13 @@ fn the_verifier_refuses_every_forged_auxiliary_column() {
             let mut queries = layout.tables.iter().flat_map(|table| &table.queries);
             let wide = queries.find(|query| !query.limbs.is_empty()).unwrap();
             columns[wide.limbs[0].0][0] += 1;
+        }),
+        // The limbs still add up to 2^40, and only the range of one of them refuses it.
+        ("a limb past its table", "paid_2p40", |layout, columns| {
+            let mut queries = layout.tables.iter().flat_map(|table| &table.queries);
+            let wide = queries.find(|query| query.limbs.len() > 4).unwrap();
+            columns[wide.limbs[3].0][0] += 256;
+            columns[wide.limbs[4].0][0] -= 1;
         }),
         ("a read count", "hopped_64", |layout, columns| {
             move_one(&mut columns[layout.memories[0].counts]);
@@ -222,6 +231,70 @@ fn the_verifier_refuses_every_forged_auxiliary_column() {
             assert!(rejected(&said), "{name} {options:?}: {said:?}");
         }
     }
+}
+
+/// The tables of a column's limbs hold it to its bound, and to not a bit more.
+#[test]
+fn limbs_hold_a_column_to_its_bound() {
+    let statements = fixtures().into_iter().flat_map(|fixture| {
+        options().filter_map(|options| stated(&fixture, &options)).collect::<Vec<_>>()
+    });
+    for statement in statements {
+        let statement = Statement::read(&statement).unwrap();
+        let layout = Layout::new(&statement, 1);
+        let asked = |table: &Table| {
+            table.queries.iter().map(|query| (query.column, table.bits)).collect::<Vec<_>>()
+        };
+        let ones = layout.booleans.iter().map(|&column| (column, 1));
+        let widths: HashMap<usize, u32> =
+            ones.chain(layout.tables.iter().flat_map(asked)).collect();
+        for query in layout.tables.iter().flat_map(|table| &table.queries) {
+            if let Some(&Bound::Bits(bits)) = statement.bounds.get(query.column) {
+                let upper: u32 = query.limbs.iter().map(|(limb, _)| widths[limb]).sum();
+                assert_eq!(widths[&query.column] + upper, bits, "column {}", query.column);
+            }
+        }
+    }
+}
+
+/// A payment one short of its price leaves a slack of `-1`, which is `p - 1` to the field and
+/// keeps every constraint. The forger spells that number in the limbs and counts it as asked for,
+/// so what refuses it is the table of the top limb, which is narrower than the others.
+#[test]
+fn a_slack_below_zero_is_not_spelled_as_the_field_has_it() {
+    let paid = fixture("paid_2p40");
+    let options = Options { private: true, ..Options::default() };
+    let p = options.field.modulus();
+    let (price, slack) = (1, 3);
+    let mut cells = paid.cells.clone();
+    cells[price] = cells[0].iter().map(|side| side + 1).collect();
+    cells[slack].fill(-1);
+    let said = verdict(&stated(&paid, &options).unwrap(), &cells, |layout, columns| {
+        for query in layout.tables.iter().flat_map(|table| &table.queries) {
+            for (k, &(limb, shift)) in query.limbs.iter().enumerate() {
+                if query.column == slack {
+                    let end = query.limbs.get(k + 1).map_or(64, |next| next.1);
+                    let mask = (1 << (end - shift)) - 1;
+                    columns[limb].fill((((p - 1) >> shift) & mask) as i64);
+                }
+            }
+        }
+        for table in &layout.tables {
+            let mut counts = vec![0; layout.height];
+            for query in &table.queries {
+                for row in 0..layout.height {
+                    let cell = |column: usize, shift| i128::from(columns[column][row]) << shift;
+                    let upper: i128 = query.limbs.iter().map(|&(l, shift)| cell(l, shift)).sum();
+                    let entry = (cell(query.column, 0) - upper).rem_euclid(p.into());
+                    if entry < 1 << table.bits {
+                        counts[entry as usize] += 1;
+                    }
+                }
+            }
+            columns[table.counts] = counts;
+        }
+    });
+    assert!(rejected(&said), "{said:?}");
 }
 
 /// The statement fixes the height. A trace written out twice is refused for that alone.
@@ -285,26 +358,27 @@ fn a_changed_proof_is_refused() {
     }
 }
 
-/// The bounds are the verifier's to judge. Here the limbs of KoalaBear naturals are given
-/// their whole byte, so a spelling can reach the modulus, and nothing else about the proofs
-/// is wrong: with the bounds taken on trust the true trace verifies, and so does the false
-/// one, whose limbs spell a cell plus the modulus.
+/// The bounds are the verifier's to judge. Here a KoalaBear quotient may be any element of the
+/// field, and nothing else about the proofs is wrong: with the bounds taken on trust the true
+/// trace verifies, and so does the false one, whose quotient makes up for another remainder
+/// modulo the prime.
 #[test]
 fn bounds_that_let_a_constraint_wrap_are_refused_with_a_valid_proof() {
     let honest = fixture("regs_mod_1000");
-    let mut forged = forged().into_iter().filter(|forged| forged.statement == honest.name);
-    let forged = forged.find(|forged| forged.forgery == "congruent_mod_p").unwrap();
+    let is_for = |forged: &support::Forged| {
+        forged.forgery == "wrong_quotient" && forged.field == Some(Field::KoalaBear)
+    };
+    let forged = forged().into_iter().find(is_for).unwrap();
     let options = Options { field: Field::KoalaBear, ..Options::default() };
     let mut loose = Statement::read(&stated(&honest, &options).unwrap()).unwrap();
-    let top_limbs = [10, 14, 18, 22];
-    top_limbs.iter().for_each(|&limb| loose.bounds[limb] = Bound::Bits(8));
+    loose.bounds[3] = Bound::Bits(31);
     let bytes = Statement::write(loose.prover, &options, &loose.bounds, &honest.spec);
 
     for cells in [&honest.cells, &forged.applied(&honest)] {
         let proof = proof_of(&loose, cells, |_, _| {});
         let trusting = Stark::<koala_bear::Plain>::new(&loose, rand::make_rng()).unwrap();
         assert_eq!(trusting.verify(&proof), Ok(()));
-        assert_eq!(verify(&bytes, &proof), Err(Refusal::ConstraintWraps { root: 15 }));
+        assert_eq!(verify(&bytes, &proof), Err(Refusal::ConstraintWraps { root: 9 }));
     }
 }
 

@@ -83,12 +83,14 @@ where
     }
 
     fn on(statement: &Statement, least: usize) -> Result<Self, Refusal> {
-        let layout = Layout::new(statement, least);
-        let height = layout.height;
         let limited = |what, size, limit| match size <= limit {
             true => Ok(()),
             false => Err(Refusal::TooLarge { what, size, limit }),
         };
+        // A column of one byte in the statement is several in the layout.
+        limited("columns", statement.spec.num_cols, MOST_COLUMNS)?;
+        let layout = Layout::new(statement, least);
+        let height = layout.height;
         limited("columns", layout.width, MOST_COLUMNS)?;
         limited("periodic cells", layout.periodic.len() * height, MOST_PERIODIC)?;
         limited("lookup messages", layout.messages(), MOST_MESSAGES)?;

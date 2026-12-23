@@ -20,9 +20,9 @@ defmodule Examples.ESplit do
   alias Zkfol.Uair.Wire
 
   @doc """
-  Every statement of the corpus holds in both shapes. With nothing claimed, the split one reads
-  the same cells, owes the same lookups and asks no higher degree; its selectors stand after
-  every other column.
+  Every statement of the corpus holds in both shapes. With nothing claimed, the split one lays
+  each column of the sum but the limbs, reads, looks up and ties the same cells, and asks no
+  higher degree.
   """
   @spec both_shapes_hold() :: [Uair.t()]
   example both_shapes_hold do
@@ -30,12 +30,10 @@ defmodule Examples.ESplit do
       [summed, split] = Enum.map([:summed, :split], &emitted(statement, &1, []))
       assert Uair.holds?(summed) and Uair.holds?(split), "#{name} does not hold"
 
-      stated = [:shape, :program, :degree, :rows, :columns]
-      assert Map.drop(split, stated) == Map.drop(summed, stated)
-      assert List.starts_with?(split.columns, summed.columns)
-
-      count = length(split.rows) - length(summed.rows)
-      assert split.rows == summed.rows ++ for(n <- 1..count//1, do: {:selector, n})
+      limbs = for {limb, _width} <- Uair.word_lookups(summed), do: limb
+      laid = Enum.with_index(summed.columns)
+      assert for({cells, column} <- laid, column not in limbs, do: cells) -- split.columns == []
+      assert named(split) == named(summed)
       assert split.degree <= summed.degree
       split
     end
@@ -114,26 +112,34 @@ defmodule Examples.ESplit do
   @doc """
   Each cell of a trace is moved by one, and the forger lays the selectors again to suit. The
   split shape refuses the cells the sum refuses and no others: all but some of the last row,
-  which the program skips.
+  which the program skips, and the slack of a guard on the rows that take the clause without
+  one, the base and the padding after it. The sum has that slack in limbs, and the lowest moves.
   """
   @spec a_forged_cell_finds_no_selector() :: [{non_neg_integer(), non_neg_integer()}]
   example a_forged_cell_finds_no_selector do
     [summed, split] = Enum.map([:summed, :split], &emitted(EUser.registers(4), &1))
     last = height(summed) - 1
-    cells = for column <- 0..(Uair.num_cols(summed) - 1), row <- 0..last, do: {column, row}
+    [{low, _low} | _] = summed.limbs
+    [{slack, _slack}] = split.limbs
+
+    shared =
+      for {row, column} <- Enum.with_index(summed.rows), row in split.rows do
+        {column, Enum.find_index(split.rows, &(&1 == row))}
+      end
 
     {open, refused} =
-      Enum.split_with(cells, fn {column, row} ->
-        [sum, forged] =
-          for uair <- [summed, split], do: put(uair, column, row, at(uair, column, row) + 1)
-
-        held = Uair.holds?(sum)
-        assert carried?(forged) == held, "column #{column}, row #{row}"
-        held
+      Enum.split_with(for(pair <- [{low, slack} | shared], x <- 0..last, do: {pair, x}), fn
+        {{sums, splits}, x} ->
+          held = Uair.holds?(put(summed, sums, x, at(summed, sums, x) + 1))
+          assert carried?(put(split, splits, x, at(split, splits, x) + 1)) == held
+          held
       end)
 
-    assert Enum.all?(open, fn {_column, row} -> row == last end)
-    refused
+    assert Enum.all?(open, fn {{_sums, column}, x} ->
+             x == last or (column == slack and x >= split.len - 1)
+           end)
+
+    for {{_sums, splits}, x} <- refused, do: {splits, x}
   end
 
   @doc """
@@ -230,6 +236,23 @@ defmodule Examples.ESplit do
         |> Enum.all?(&(&1 == 0))
       end)
     end)
+  end
+
+  # What the reads, the other lookups and the ties name, each column by its cells.
+  @spec named(Uair.t()) :: [term()]
+  defp named(uair) do
+    cells = &Enum.at(uair.columns, &1)
+    reads = if uair.mode == %Uair.Plain{}, do: [], else: uair.mode.reads
+
+    [
+      for(r <- reads, do: Enum.map([r.row, r.value_row, r.result_row | r.bit_rows], cells)),
+      for(l <- uair.selected_lookups, do: %{l | columns: Enum.map(l.columns, cells)}),
+      for(l <- uair.permuted_lookups, do: %{l | columns: Enum.map(l.columns, cells)}),
+      for(
+        %{target: {:broadcast, c}} = t <- uair.point_ties,
+        do: {cells.(t.column), t.row, cells.(c)}
+      )
+    ]
   end
 
   @spec selectors(Uair.t()) :: [non_neg_integer()]

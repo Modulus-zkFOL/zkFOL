@@ -60,7 +60,7 @@ fn a_true_trace_keeps_every_rule_and_a_forged_one_breaks_the_rule_it_is_made_to(
         let said = witness::check(&spec, &forged.applied(&honest)).unwrap_err();
         let Refusal::Violated { rule, .. } = said else { panic!("{}: {said}", forged.forgery) };
         let broken = match forged.forgery {
-            "limb_256" => Rule::Word,
+            "slack_below_zero" | "forged_remainder" => Rule::Word,
             "wrong_read" => Rule::Read,
             "wrong_multiset" => Rule::Selected,
             _ => Rule::Root,
@@ -73,7 +73,7 @@ fn a_true_trace_keeps_every_rule_and_a_forged_one_breaks_the_rule_it_is_made_to(
 fn a_witness_of_another_shape_is_refused() {
     let machine = fixture("bounds_42");
     let spec = Spec::read(&machine.spec).unwrap();
-    let shape = Err(Refusal::WitnessShape { columns: 14, rows: 8 });
+    let shape = Err(Refusal::WitnessShape { columns: 6, rows: 8 });
     assert_eq!(witness::check(&spec, &machine.cells[1..]), shape);
     let mut short = machine.cells.clone();
     short[3].pop();
@@ -127,10 +127,10 @@ fn planned_bounds_hold_the_witness_and_are_accepted() {
         for options in options() {
             let bounds = match plan(&spec, fixture.witness(), &options) {
                 Ok(bounds) => bounds,
-                // The numbers of these run to 62 and to 33 bits.
+                // The numbers of these run to 62, to 41 and to 33 bits.
                 Err(refusal) => {
                     let wide = match fixture.name {
-                        "fib_regs_89" => options.field == Field::KoalaBear,
+                        "fib_regs_89" | "paid_2p40" => options.field == Field::KoalaBear,
                         "power_2p32" => options.field == Field::KoalaBear || options.private,
                         _ => false,
                     };
@@ -166,11 +166,11 @@ fn private_bounds_say_nothing_of_the_witness() {
             }
         }
     }
-    assert_eq!(held, 11);
+    assert_eq!(held, 12);
 }
 
-/// The plans of the register machine: its seven numbers, the bytes of four of them, the index
-/// again and the selectors. Only its clause's flag, the fifth, is in nothing that could wrap.
+/// The plans of the register machine: its seven numbers, the index again, the ones and the
+/// selectors. Only its clause's flag, the fifth, is in nothing that could wrap.
 #[test]
 fn a_column_is_checked_only_where_a_constraint_could_wrap() {
     let machine = fixture("regs_mod_1000");
@@ -179,18 +179,18 @@ fn a_column_is_checked_only_where_a_constraint_could_wrap() {
         let bounds = plan(&spec, machine.witness(), &options).unwrap();
         bounds.iter().map(|bound| if let Bound::Bits(bits) = bound { *bits } else { 0 }).collect()
     };
-    let limbs = |top| [8, 8, 8, top].repeat(4);
-    let expect = |options, numbers: [u32; 7], top, rank| {
-        let expected = [numbers.to_vec(), limbs(top), vec![rank, 1, 1, 1, 1]].concat();
+    let expect = |options, numbers: [u32; 7], rank| {
+        let expected = [numbers.to_vec(), vec![rank, 1, 1, 1, 1]].concat();
         assert_eq!(bits(options), expected, "{options:?}");
     };
-    // As many limbs as the cells need, of ten bits each for a trace this long.
-    expect(plain(Field::Goldilocks), [10, 20, 20, 10, 64, 10, 20], 8, 10);
-    expect(plain(Field::KoalaBear), [10, 20, 20, 10, 31, 10, 20], 6, 10);
+    // As many limbs as the cells need, of ten bits each for a trace this long. The last has a
+    // lookup of the 13 bits that 7918 has.
+    expect(plain(Field::Goldilocks), [10, 20, 20, 10, 64, 10, 13], 10);
+    expect(plain(Field::KoalaBear), [10, 20, 20, 10, 31, 10, 13], 10);
     // As many bits as the constraints leave, whatever the cells need.
     let private = |field| Options { private: true, ..plain(field) };
-    expect(private(Field::Goldilocks), [63, 63, 62, 50, 64, 63, 62], 8, 63);
-    expect(private(Field::KoalaBear), [30, 30, 29, 17, 31, 30, 29], 6, 30);
+    expect(private(Field::Goldilocks), [63, 62, 62, 50, 64, 62, 13], 63);
+    expect(private(Field::KoalaBear), [30, 30, 29, 17, 31, 30, 13], 30);
 }
 
 /// A private plan has only the constraint to go by, so it has to leave each column room for the
@@ -224,23 +224,24 @@ fn bounds_are_judged_and_not_trusted() {
         bounds[column] = Bound::Bits(bits);
         check(&spec, &bounds, Field::KoalaBear)
     };
-    // The top limb of the number: at 7 bits its spelling reaches 2^31, past the modulus.
-    assert_eq!(with(10, 6), Ok(()));
-    assert_eq!(with(10, 7), Err(Refusal::ConstraintWraps { root: 15 }));
-    // Its lowest limb has a Word lookup of 8 bits, which a wider bound would lose.
-    assert_eq!(with(7, 9), Err(Refusal::BoundTooWide { column: 7, bits: 9, limit: 8 }));
-    // The number itself, in no lookup: every bit but the modulus's last, which an unchecked
-    // cell has, and here one more than the constraint `n` counts down by has room for.
+    // The quotient, which 7919 multiplies: at 19 bits the product passes the modulus.
+    assert_eq!(with(3, 18), Ok(()));
+    assert_eq!(with(3, 19), Err(Refusal::ConstraintWraps { root: 9 }));
+    // The remainder beside it: 29 bits, and not the 31 of a cell that nothing checks.
     assert_eq!(with(1, 29), Ok(()));
     assert_eq!(with(1, 31), Err(Refusal::ConstraintWraps { root: 9 }));
     assert_eq!(with(1, 32), Err(Refusal::BoundTooWide { column: 1, bits: 32, limit: 31 }));
 
+    // Three bits are an address in this trace, and what a pointer's lookup holds it to.
     let hops = fixture("hopped_64");
     let spec = Spec::read(&hops.spec).unwrap();
-    let mut bounds = plan(&spec, hops.witness(), &plain(Field::Goldilocks)).unwrap();
-    bounds[9] = Bound::Bits(2);
-    let refusal = Err(Refusal::BoundTooWide { column: 9, bits: 2, limit: 1 });
-    assert_eq!(check(&spec, &bounds, Field::Goldilocks), refusal, "an address bit");
+    let bounds = plan(&spec, hops.witness(), &plain(Field::Goldilocks)).unwrap();
+    for (column, limit, what) in [(2, 3, "a pointer"), (9, 1, "an address bit")] {
+        let mut bounds = bounds.clone();
+        bounds[column] = Bound::Bits(limit + 1);
+        let refusal = Err(Refusal::BoundTooWide { column, bits: limit + 1, limit });
+        assert_eq!(check(&spec, &bounds, Field::Goldilocks), refusal, "{what}");
+    }
 }
 
 /// For a constraint that reads every column once the interval is exact, so the verdict has

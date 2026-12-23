@@ -10,7 +10,7 @@
 //! - (C2) the trace is shorter than `p`, which every trace a [`Spec`] may have is;
 //! - (C3) every factor of every root stays strictly between `-p` and `p`, by interval
 //!   arithmetic over the bounds, so it vanishes modulo `p` only where it vanishes;
-//! - (C4) a range check is a Word lookup on its columns and a root that adds them up, so it
+//! - (C4) a range check is a Word lookup, on the column or on limbs that a root adds up, so it
 //!   is held by the others.
 //!
 //! It trusts nothing that wrote the bounds. [`plan`] is the prover's side, and a careless
@@ -35,8 +35,10 @@
 //! though a plain proof might take it.
 //!
 //! A plain proof opens cells of the trace's encoding, so there the bounds may follow the
-//! witness, for fewer committed columns: a column is narrowed to what its largest cell needs,
-//! and gets back all that it had, or the rest of its last limb of [`Spec::limb_bits`] bits.
+//! witness, for fewer committed columns. A Word column gets no more limbs of
+//! [`Spec::limb_bits`] bits than its largest cell fills. A column that a constraint narrows
+//! gets what its largest cell needs, and then back all that it had, or the rest of its last
+//! limb.
 //!
 //! The trace's length and the public columns are in the spec, and are public with it.
 
@@ -44,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 use std::ops::{Add, Mul};
 
-use crate::spec::{eval, Op, Spec};
+use crate::spec::{eval, Lookup, Op, Spec};
 use crate::{Field, Options, Refusal};
 
 /// What a column's cells are held to.
@@ -118,6 +120,12 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
     for flag in flags(spec) {
         if flag >= public.len() && (private || needs[flag] == 1) {
             bits[flag] = 1;
+        }
+    }
+    if !private {
+        for &Lookup { column, .. } in &spec.lookups {
+            let limbs = needs[column].next_multiple_of(spec.limb_bits());
+            bits[column] = bits[column].min(limbs);
         }
     }
     for root in 0..spec.program.num_roots() {

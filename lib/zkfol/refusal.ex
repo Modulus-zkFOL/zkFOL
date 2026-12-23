@@ -103,6 +103,9 @@ defmodule Zkfol.Refusal do
       {:restructure,
        "a clause head names its column with a constant or a variable, not #{inspect(head)}"}
 
+  defp said({:obligation_reified, %{obligation: tag}}),
+    do: {:restructure, "a reified predicate is a number, and #{tag} is proved by a lookup"}
+
   defp said({:arguments_exceed_rows, %{args: args, rows: rows}}),
     do: {:restructure, "#{args} arguments for a relation of #{rows} rows"}
 
@@ -177,6 +180,12 @@ defmodule Zkfol.Refusal do
 
   defp said({:value_exceeds_statement, %{value: value}}),
     do: {:out_of_range, "value #{value} needs cells wider than the i64 a statement declares"}
+
+  defp said({:natural_exceeds_bound, %{value: value, bits: bits}}),
+    do:
+      {:out_of_range,
+       "#{value} does not fit the #{bits} bits of a natural, which is also as far apart " <>
+         "as the sides of a comparison may stand"}
 
   defp said({:constant_exceeds_cell, %{constant: k}}),
     do: {:out_of_range, "predicate constant #{k} does not fit the program's i64 cells"}

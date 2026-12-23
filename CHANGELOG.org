@@ -3,14 +3,50 @@
 - ~prover: :plonky3~ proves a statement over a prime field, Goldilocks or
   KoalaBear, at 100 proven bits of security or more, and
   ~prover: {:plonky3, private: true}~ hides the numbers in its witness.
-  Zinc+ stays the default, and its statements are the same bytes as
-  before.
+  Zinc+ stays the default.
 - ~Zkfol.verify/2~ checks a field proof from its two byte strings and says
   what it establishes.
 - ~Zkfol.Uair.emit/5~ takes the shape of the constraints: ~:summed~, the
   one Zinc+ takes, or ~:split~, one constraint per conjunct with a selector
   per branch. A public value of a split statement opens that value alone.
+** Fixes
+- A comparison holds for any two numbers a statement can carry, up to
+  ~2^62~ apart. Both provers used to refuse one from ~2^32~ apart on, even in
+  a clause that the spend did not take. On Zinc+ a natural has 55 bits from
+  512 steps on and 52 from 2,048, near the widest cell that its code has
+  room for there: 54 to 58 bits from 128 steps on, and 32 on the very
+  largest. A rule can have a bit less room than it did if it has more
+  columns now.
+- A comparison past those bits is refused by name before anything is
+  proved, and for Zinc+ only in a clause that the spend takes. Over a field
+  every product still has to fit it.
+- A rule that names more than 32 cells at fixed positions has one
+  commitment. It used to change from one run to the next.
+- ~Zkfol.Uair.emit/5~ holds a natural of any read to the trace and refuses
+  one inside a ~reify~. A natural read through a pointer needs the pointer in
+  the trace at every step, as an equation does. Only a predicate written by
+  hand has either.
+** Breaking changes
+- A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
+  statement bytes, and so has one that reads a row at a computed position.
+  So has one with more than 32 cells named at fixed positions, or more than
+  32 public rows or different permutations. A box locked by one has a new
+  commitment. Open a box that is locked already with the version that locked
+  it. Every other rule keeps its bytes.
 ** Changes
+- Such a rule is about 30% smaller for Zinc+, by the median of the 725 in our
+  examples, and the longest benchmark proves in about a third less time.
+- The vesting contract compares its amounts with ~>=~ and ~<~, where it went
+  through ~mod(e, 4_294_967_296, _)~. Its rule went from 10,585 to 7,117 bytes
+  and its proof from 96,417 to about 71,000. As it was written before, its
+  proof would be 115,034 bytes now, so compare wide amounts directly.
+- A comparison that no constant narrows takes eight columns of limbs on a
+  short trace, where it took five in all. A contract with several has a
+  larger proof before compression, which is the size a node charges for. The
+  escrow's went from 59,816 to 75,605 bytes. Compressed, as it is sent, it
+  went from 8,932 to 9,851.
+- A natural that its clause keeps under a constant, as ~mod~ keeps a
+  remainder, takes no more limbs than that constant needs.
 - ~Zkfol.Uair.evaluate/2~ returns a value per constraint.
 - An option that the prover does not take is raised before anything runs.
   It used to be dropped without a word.

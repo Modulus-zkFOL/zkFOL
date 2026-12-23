@@ -8,13 +8,14 @@
 //! prover that commits its shifts can do. The forgeries are:
 //!
 //! - `cell_plus_one`: a cell a constraint reads, off by one;
-//! - `limb_256`: a limb of a natural set to 256 and the next one down by one, so that the
-//!   spelling still adds up and only the limb's range refuses it;
 //! - `selector_flip`: a clause selector moved to a clause that does not hold;
 //! - `shift_desync`: a shifted value that is not its source's;
-//! - `forged_remainder`: `x mod m` as `r + m` with the quotient one less, the slack below
-//!   zero, and every limb respelled so that it holds modulo the field's prime;
-//! - `congruent_mod_p`: the limbs of a natural `x` respelled as `x + p`;
+//! - `slack_below_zero`: the sides of a comparison that fails, with what is between them
+//!   negative, so that only the range of a natural refuses it;
+//! - `forged_remainder`: `x mod m` as `r + m` with the quotient one less and the slack below
+//!   zero, the same;
+//! - `wrong_quotient`: `x mod m` as another remainder, with the quotient that makes up for it
+//!   modulo the field's prime, so that only the quotient's bound refuses it;
 //! - `wrong_read`: a composed read's result off by one, where no constraint reads it;
 //! - `wrong_multiset`: a cell of a selection set to another of its values.
 
@@ -60,6 +61,7 @@ pub fn fixtures() -> Vec<Fixture> {
         "fib_doubled_mod_10000",
         "fib_regs_89",
         "hopped_64",
+        "paid_2p40",
         "power_2p32",
         "sudoku_9x9"
     ];
@@ -78,7 +80,7 @@ pub fn regs_mod(name: &'static str, n: usize) -> Fixture {
     let rows = n.next_power_of_two();
     let mut spec = include_bytes!("fixtures/regs_mod_1000.stmt").to_vec();
     spec[5..9].copy_from_slice(&rows.ilog2().to_be_bytes());
-    spec[226..230].copy_from_slice(&((rows - n + 1) as u32).to_be_bytes());
+    spec[74..78].copy_from_slice(&((rows - n + 1) as u32).to_be_bytes());
 
     // The index, the number and the one before it, the quotient, the clause's flag, and what
     // the index and the number are short of their bounds. The last rows are the base case.
@@ -90,9 +92,6 @@ pub fn regs_mod(name: &'static str, n: usize) -> Fixture {
     }
     let column = |cell: &dyn Fn(usize) -> i64| (0..rows).map(cell).collect::<Vec<i64>>();
     let mut cells: Vec<_> = (0..7).map(|k| column(&|row| steps[row][k])).collect();
-    for natural in [1, 3, 5, 6] {
-        cells.extend((0..4).map(|byte| column(&|row| steps[row][natural] >> (8 * byte) & 255)));
-    }
     let step = |row: usize| i64::from(row < n - 1);
     cells.extend([column(&|row| steps[row][0]), column(&|_| 1), column(&|_| 0)]);
     cells.extend([column(&|row| 1 - step(row)), column(&step)]);

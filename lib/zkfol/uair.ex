@@ -63,9 +63,16 @@ defmodule Zkfol.Uair do
   @typedoc "A column the program reads back, and by how many rows."
   @type shift :: {non_neg_integer(), pos_integer()}
 
-  # A bounded row is spelled in limbs the backend's Word table ranges over.
-  @limb_width 8
-  @limbs 4
+  # A natural has at most the bits of a cell that a statement on the wire may hold.
+  @natural_bits 62
+
+  # For Zinc+, the width of a limb beside the bits of a natural. Its table has an entry for every
+  # value of a limb, so the longer the trace the wider the limb. The longest traces have a natural
+  # of fewer bits, for there its code has room for a cell of only a few bits more.
+  @limbs [{8, 62}, {9, 62}, {11, 55}, {13, 52}]
+
+  # The widest cell that Zinc+ has.
+  @widest_cell 1 <<< 7040
 
   typedstruct enforce: true do
     field(:num_public, non_neg_integer())
@@ -79,17 +86,16 @@ defmodule Zkfol.Uair do
     field(:mode, mode(), default: %Plain{})
     field(:shape, shape(), default: :summed)
     field(:rows, [row()], default: [])
-    # A bounded column and the columns of its limbs.
-    field(:limbs, [{non_neg_integer(), [non_neg_integer()]}], default: [])
+    # A bounded column and the Word lookups of its limbs. A column may be its own one limb.
+    field(:limbs, [{non_neg_integer(), [ZincPlus.lookup()]}], default: [])
     field(:selected_lookups, [ZincPlus.Selected.t()], default: [])
     field(:permuted_lookups, [ZincPlus.Permuted.t()], default: [])
     field(:point_ties, [ZincPlus.Tie.t()], default: [])
   end
 
-  @doc "I am the Word lookups the limbs owe: one per limb column, over the limb width."
+  @doc "I am the Word lookups the limbs owe: one per limb column, over the limb's width."
   @spec word_lookups(t()) :: [ZincPlus.lookup()]
-  def word_lookups(%__MODULE__{limbs: limbs}),
-    do: for({_column, columns} <- limbs, column <- columns, do: {column, @limb_width})
+  def word_lookups(%__MODULE__{limbs: limbs}), do: Enum.flat_map(limbs, &elem(&1, 1))
 
   @doc "I am the committed column count: the columns themselves say it."
   @spec num_cols(t()) :: non_neg_integer()
@@ -153,9 +159,10 @@ defmodule Zkfol.Uair do
   answering to nobody wants.
 
   `shape` is how the program states the predicate, summed for Zinc+ and split for a prover
-  over a field. The split shape reads the same rows and owes the same lookups, and lays its
-  selectors after every other column. A claim opens its whole row in the summed shape, and in
-  the split one no more than the cell it claims, as a column that holds nothing else.
+  over a field. The split shape reads the same rows, bounds a wide one whole where the summed
+  spells it in limbs, and lays its selectors after every other column. A claim opens its whole
+  row in the summed shape, and in the split one no more than the cell it claims, as a column
+  that holds nothing else.
   """
   @spec emit(
           Ast.pred(),
@@ -170,24 +177,31 @@ defmodule Zkfol.Uair do
     with :ok <- stands(witness, declared),
          :ok <- claimed(claims, witness),
          :ok <- models(pred, witness),
+         :ok <- unreified(pred),
          pred = at_branches(pred, &guard(&1, len)),
-         {pred, witness} = sorted_copies({pred, witness}) |> bounded_expressions(),
+         # The fill moves cells, so it stands before every row that follows from them.
+         {:ok, tables} <- pred |> obligations() |> tables(len),
+         {:ok, witness} <- filled(witness, tables, claims),
+         {:ok, pred, witness, naturals} <-
+           sorted_copies({pred, witness}) |> bounded_expressions(shape),
          obligations = obligations(pred),
          named = Enum.flat_map(obligations, &Ast.reads/1),
-         {:ok, tables} <- tables(obligations, len),
          {:ok, pairs} <- pairs(obligations, len),
-         {:ok, witness} <- filled(witness, tables, claims),
          {pred, witness, ties} = named_cells(stripped(pred), witness),
          {witness, claims, ties} = told(witness, claims, ties, shape),
          public = for({_name, i, _c} <- claims, uniq: true, do: i),
          pointed = Enum.flat_map(Ast.pointer_derefs(pred), &Tuple.to_list/1),
          {pred, witness, laid_public} = twinned(pred, witness, public, pointed ++ named),
          {:ok, pred, witness, lowering} <- Composed.lower(pred, witness, num_vars(len)),
-         bounded = naturals(obligations) ++ lowering.bounded,
-         {pred, witness, limbs} = limbed(pred, witness, bounded),
+         # A pointer names a column, or the zero below one.
+         pointers = for(row <- lowering.bounded, do: {row, num_vars(len)}),
+         bounded = Enum.uniq_by(pointers ++ naturals, &elem(&1, 0)),
+         {pred, witness, limbs} = limbed(pred, witness, bounded, shape),
          {polys, choices} = polynomials(pred, len, shape),
          unread =
-           named ++ Enum.map(lowering.reads, & &1.value_row) ++ Enum.map(ties, &elem(&1, 0)),
+           named ++
+             Enum.flat_map(lowering.reads, &[&1.value_row, &1.result_row]) ++
+             Enum.flat_map(ties, fn {i, _c, row} -> [i, row] end),
          rows = layout(polys, laid_public, unread),
          columns = columns(witness, rows),
          {selectors, laid} =
@@ -198,6 +212,7 @@ defmodule Zkfol.Uair do
          shifts = shifts(polys, cols),
          program = Enum.flat_map(polys, &ops(&1, cols, shifts)),
          :ok <- ZincPlus.fits(columns),
+         :ok <- within(witness, bounded),
          :ok <- ZincPlus.constants_fit(program) do
       public_rows = Map.new(Enum.zip(public, laid_public))
       claims = for {name, row, x} <- claims, do: {name, Map.fetch!(public_rows, row), x}
@@ -214,7 +229,10 @@ defmodule Zkfol.Uair do
          mode: Composed.emitted(lowering, cols),
          shape: shape,
          rows: rows,
-         limbs: for({row, rows} <- limbs, do: {cols[row], Enum.map(rows, &cols[&1])}),
+         limbs:
+           for {row, limbs} <- limbs do
+             {cols[row], for({limb, width} <- limbs, do: {cols[limb], width})}
+           end,
          selected_lookups: selected(tables, cols, len),
          permuted_lookups: permuted(pairs, cols, len),
          point_ties:
@@ -293,53 +311,206 @@ defmodule Zkfol.Uair do
     if :error in values, do: 0, else: values |> Enum.sort() |> Enum.at(k)
   end
 
-  # The Word lookup ranges over a column, so a bounded expression needs one.
-  @spec bounded_expressions({Ast.pred(), Interpretation.t()}) ::
-          {Ast.pred(), Interpretation.t()}
-  defp bounded_expressions({pred, witness}) do
-    terms = for {:natural, t} <- obligations(pred), Ast.read(t) == nil, do: t
+  # The Word lookup ranges over columns, so a natural is equated to one with the bits of the most
+  # it can be, or for Zinc+ to the limbs of one, each a natural itself. The equation stands in
+  # the clause that states the natural and binds no other. I return each row a lookup holds
+  # beside its bits.
+  @spec bounded_expressions({Ast.pred(), Interpretation.t()}, shape()) ::
+          {:ok, Ast.pred(), Interpretation.t(), [{pos_integer(), pos_integer()}]}
+          | {:error, Refusal.t()}
+  defp bounded_expressions({pred, witness}, shape) do
+    len = Interpretation.len(witness)
+    {width, most} = limb(len, shape)
+    bits = bits(pred, len)
+    pointers = pred |> stripped() |> Ast.pointer_reads()
+    terms = for {:natural, t} <- obligations(pred), do: t
+
+    {held, terms} =
+      Enum.split_with(terms, &(shape == :split and inside?(&1, pointers, len)))
+
     {witness, rows} = rowed(witness, terms, &natural_value(&1, witness, &2))
+    slacks = for t <- terms, do: {rows[t], min(bits[t], most)}
+
+    over =
+      for {row, bits} <- slacks,
+          x <- 1..len,
+          value = Interpretation.at(witness, row, x),
+          value >= 1 <<< bits,
+          do: {row, x, %{value: value, bits: bits}}
+
+    # A column owes nothing to a clause it does not take, so a value over its bits is laid as 0,
+    # and refused only where the predicate fails for that.
+    witness = Enum.reduce(over, witness, fn {i, x, _}, w -> Interpretation.put(w, i, x, 0) end)
+    {witness, limbs} = cut(witness, slacks, width)
 
     pred =
       Ast.postwalk(pred, fn
         {:natural, t} when is_map_key(rows, t) ->
-          Ast.conj([Ast.eq(Ast.cell(rows[t]), t), Ast.natural(Ast.cell(rows[t]))])
+          naturals = for {limb, _shift} <- limbs[rows[t]], do: Ast.natural(Ast.cell(limb))
+          Ast.conj([Ast.eq(spelled(limbs[rows[t]], 0), t) | naturals])
 
         node ->
           node
       end)
 
-    {pred, witness}
+    naturals =
+      for(t <- held, do: {elem(Ast.read(t), 0), @natural_bits}) ++
+        for {row, bits} <- slacks, {limb, _shift} <- limbs[row], do: {limb, min(bits, width)}
+
+    with :ok <-
+           Refusal.refute(
+             over,
+             fn {_row, x, _detail} -> not guarded?(pred, witness, x) end,
+             fn {_row, _x, detail} -> {:natural_exceeds_bound, detail} end
+           ),
+         do: {:ok, pred, witness, naturals |> Enum.uniq() |> Enum.sort()}
   end
 
-  # The Word table ranges over a limb, so a bounded row is spelled in limbs. The program
-  # skips the cube's last row, so the spelling is stated a row back too, which holds it
-  # there as well.
-  @spec limbed(Ast.pred(), Interpretation.t(), [pos_integer()]) ::
-          {Ast.pred(), Interpretation.t(), [{pos_integer(), [pos_integer()]}]}
-  defp limbed(pred, witness, bounded) do
-    bounded = Enum.uniq(bounded)
-    leaves = for row <- bounded, k <- 0..(@limbs - 1), do: {row, k}
-    {witness, rows} = rowed(witness, leaves, &limb(&1, witness, &2))
-    limbs = for row <- bounded, do: {row, Enum.map(0..(@limbs - 1), &rows[{row, &1}])}
+  # Whether a predicate holds once its branches are guarded. `past/2` reads `ones`, which is a
+  # row of the cube and of no interpretation.
+  @spec guarded?(Ast.pred(), Interpretation.t(), pos_integer()) :: boolean()
+  defp guarded?(pred, witness, x) do
+    len = Interpretation.len(witness)
 
-    spellings =
-      for {row, limb_rows} <- limbs, back <- [0, -1] do
-        weighted =
-          limb_rows
-          |> Enum.with_index()
-          |> Enum.map(fn {l, k} -> Ast.mul(Ast.at(l, :x, 1, back), 1 <<< (@limb_width * k)) end)
+    read = fn
+      :ones, c -> if c > len - (1 <<< num_vars(len)), do: 1, else: 0
+      row, c -> with {:ok, cell} <- Interpretation.fetch(witness, row, c), do: cell
+    end
 
-        Ast.eq(Ast.at(row, :x, 1, back), Enum.reduce(weighted, &Ast.add(&2, &1)))
+    Semantics.eval(pred, len, x, read) == 0
+  end
+
+  # A prover over a field is handed a column whole, and a lookup holds a row at its every column,
+  # so there a read that stays in the trace needs no column more. A pointer stays in it where the
+  # program reads through it as well.
+  @spec inside?(Ast.term_t(), [pos_integer()], pos_integer()) :: boolean()
+  defp inside?(term, pointers, len) do
+    case Ast.read(term) do
+      nil -> false
+      {_i, {:at, {:cell, j}, 1, 0}} -> j in pointers
+      read -> not match?({:aimed, _address}, kind(read, len))
+    end
+  end
+
+  # The bits of the most that each natural can be in any clause that states it.
+  @spec bits(Ast.pred(), pos_integer()) :: %{Ast.term_t() => pos_integer()}
+  defp bits(pred, len) do
+    alternatives = for {:disj, branches} <- nodes(pred), branch <- branches, do: branch
+
+    most =
+      for clause <- Enum.map([pred | alternatives], &Ast.conjuncts/1),
+          ceilings = ceilings(clause, len),
+          {:natural, t} <- clause,
+          {_least, most} = span(t, len, ceilings),
+          do: {t, most |> min((1 <<< @natural_bits) - 1) |> Integer.digits(2) |> length()}
+
+    most
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {t, bits} -> {t, Enum.max(bits)} end)
+  end
+
+  # The most that a clause lets a cell be: a natural may say what it leaves of a constant, and a
+  # sum that comes to one says it of each part, as what the others are at least.
+  @spec ceilings([Ast.pred()], pos_integer()) :: %{Ast.term_t() => integer()}
+  defp ceilings(clause, len) do
+    least = fn part -> elem(span(part, len, %{}), 0) end
+    left = for {:natural, {:add, {:mul, cell, -1}, k}} when is_integer(k) <- clause, do: {cell, k}
+
+    parts =
+      for {:eq, sum, k} when is_integer(k) <- clause,
+          parts = summands(sum),
+          all = parts |> Enum.map(least) |> Enum.sum(),
+          part <- parts,
+          do: {part, k - all + least.(part)}
+
+    Enum.reduce(left ++ parts, %{}, fn {cell, k}, most ->
+      Map.update(most, cell, k, &min(&1, k))
+    end)
+  end
+
+  @spec summands(Ast.term_t()) :: [Ast.term_t()]
+  defp summands({:add, t, u}), do: summands(t) ++ summands(u)
+  defp summands(term), do: [term]
+
+  # The least and the most a term can be, whatever the cells it reads. No cell is negative.
+  @spec span(Ast.term_t(), pos_integer(), %{Ast.term_t() => integer()}) :: {integer(), integer()}
+  defp span(k, _len, _ceilings) when is_integer(k), do: {k, k}
+  defp span(:len, len, _ceilings), do: {len, len}
+  defp span(:x, len, _ceilings), do: {1, len}
+
+  defp span({op, t, u}, len, ceilings) when op in [:add, :mul] do
+    {{a, b}, {c, d}} = {span(t, len, ceilings), span(u, len, ceilings)}
+    Enum.min_max(for m <- [a, b], n <- [c, d], do: if(op == :add, do: m + n, else: m * n))
+  end
+
+  defp span(cell, _len, ceilings), do: {0, Map.get(ceilings, cell, @widest_cell)}
+
+  @spec within(Interpretation.t(), [{pos_integer(), pos_integer()}]) ::
+          :ok | {:error, Refusal.t()}
+  defp within(witness, bounded) do
+    cells =
+      for {row, bits} <- bounded, x <- 1..Interpretation.len(witness) do
+        {Interpretation.at(witness, row, x), bits}
       end
 
-    {Ast.conj([pred | spellings]), witness, limbs}
+    Refusal.refute(cells, fn {value, bits} -> value >= 1 <<< bits end, fn {value, bits} ->
+      {:natural_exceeds_bound, %{value: value, bits: bits}}
+    end)
   end
 
-  @spec limb({pos_integer(), non_neg_integer()}, Interpretation.t(), pos_integer()) ::
-          integer()
-  defp limb({row, k}, witness, x),
-    do: Interpretation.at(witness, row, x) >>> (@limb_width * k) &&& (1 <<< @limb_width) - 1
+  # A prover over a field cuts a wide row itself. For Zinc+ only a pointer of a trace of 2^13
+  # columns or more is wide by now. It is equated to its limbs, and as the program skips the
+  # cube's last row, a row back too, which holds it there as well.
+  @spec limbed(Ast.pred(), Interpretation.t(), [{pos_integer(), pos_integer()}], shape()) ::
+          {Ast.pred(), Interpretation.t(), [{pos_integer(), [{pos_integer(), pos_integer()}]}]}
+  defp limbed(pred, witness, bounded, :split),
+    do: {pred, witness, for({row, bits} <- bounded, do: {row, [{row, bits}]})}
+
+  defp limbed(pred, witness, bounded, :summed) do
+    {width, _most} = limb(Interpretation.len(witness), :summed)
+    {witness, limbs} = cut(witness, bounded, width)
+
+    spellings =
+      for {row, bits} <- bounded,
+          bits > width,
+          back <- [0, -1],
+          do: Ast.eq(Ast.at(row, :x, 1, back), spelled(limbs[row], back))
+
+    {Ast.conj([pred | spellings]), witness,
+     for({row, _bits} <- bounded, do: {row, for({limb, _} <- limbs[row], do: {limb, width})})}
+  end
+
+  # The limbs of each bounded row, beside the bit each starts at. A row that one holds is its own.
+  @spec cut(Interpretation.t(), [{pos_integer(), pos_integer()}], pos_integer()) ::
+          {Interpretation.t(), %{pos_integer() => [{pos_integer(), non_neg_integer()}]}}
+  defp cut(witness, bounded, width) do
+    leaves =
+      for {row, bits} <- bounded, bits > width, shift <- 0..(bits - 1)//width, do: {row, shift}
+
+    {witness, rows} =
+      rowed(witness, leaves, fn {row, shift}, x ->
+        Interpretation.at(witness, row, x) >>> shift &&& (1 <<< width) - 1
+      end)
+
+    wide = Enum.group_by(leaves, &elem(&1, 0), &{rows[&1], elem(&1, 1)})
+    {witness, Map.new(bounded, fn {row, _bits} -> {row, Map.get(wide, row, [{row, 0}])} end)}
+  end
+
+  # The number that limbs spell, `back` columns away.
+  @spec spelled([{pos_integer(), non_neg_integer()}], integer()) :: Ast.ep()
+  defp spelled(limbs, back) do
+    limbs
+    |> Enum.map(fn {limb, shift} -> Ast.mul(Ast.at(limb, :x, 1, back), 1 <<< shift) end)
+    |> Enum.reduce(&Ast.add(&2, &1))
+  end
+
+  # The width of a limb and the most bits of a natural. A prover over a field cuts a column itself.
+  # For Zinc+ the width is the least that a column's number fits, so a pointer is its own limb.
+  @spec limb(pos_integer(), shape()) :: {pos_integer(), pos_integer()}
+  defp limb(_len, :split), do: {@natural_bits, @natural_bits}
+
+  defp limb(len, :summed),
+    do: Enum.find(@limbs, List.last(@limbs), fn {width, _bits} -> width >= num_vars(len) end)
 
   @spec natural_value(Ast.term_t(), Interpretation.t(), pos_integer()) :: non_neg_integer()
   defp natural_value(term, witness, x) do
@@ -389,7 +560,8 @@ defmodule Zkfol.Uair do
         Ast.conj([branch | pins])
       end)
 
-    ties = for {{:tie, {i, c}}, row} <- rows, do: {i, c, row}
+    # In the order of the leaves: a statement lists its ties, and a map past 32 has no order.
+    ties = for {:tie, {i, c}} = leaf <- leaves, do: {i, c, rows[leaf]}
     {pred, witness, ties}
   end
 
@@ -450,14 +622,14 @@ defmodule Zkfol.Uair do
   # The least column a branch's own conjuncts let it hold at.
   @spec least(Ast.pred()) :: pos_integer()
   defp least(branch) do
-    branch
-    |> Ast.conjuncts()
-    |> Enum.map(fn
-      {:natural, {:add, :x, k}} -> -k
-      {:eq, :x, c} when is_integer(c) -> c
-      _other -> 1
-    end)
-    |> Enum.max()
+    floors =
+      Enum.map(Ast.conjuncts(branch), fn
+        {:natural, {:add, :x, k}} when is_integer(k) -> -k
+        {:eq, :x, c} when is_integer(c) -> c
+        _other -> 1
+      end)
+
+    Enum.max([1 | floors])
   end
 
   # Lookups and pointers range over private columns only, so a claimed row they touch
@@ -467,7 +639,7 @@ defmodule Zkfol.Uair do
   defp twinned(pred, witness, public, touched) do
     claimed = Enum.filter(public, &(&1 in touched))
     {witness, twins} = rowed(witness, claimed, &Interpretation.at(witness, &1, &2))
-    bonds = for {i, twin} <- twins, do: Ast.eq(Ast.cell(twin), Ast.cell(i))
+    bonds = for {i, twin} <- Enum.sort(twins), do: Ast.eq(Ast.cell(twin), Ast.cell(i))
 
     {Ast.conj([pred | bonds]), witness, Enum.map(public, &Map.get(twins, &1, &1))}
   end
@@ -506,6 +678,16 @@ defmodule Zkfol.Uair do
   defp obligation?({tag, _cells, _values}) when tag in [:permutes, :permuted], do: true
   defp obligation?(_pred), do: false
 
+  # A reified predicate is the number its equations come to, and no lookup says a number.
+  @spec unreified(Ast.pred()) :: :ok | {:error, Refusal.t()}
+  defp unreified(pred) do
+    reified = for {:reify, phi} <- nodes(pred), obligation <- obligations(phi), do: obligation
+
+    Refusal.refute(reified, fn _obligation -> true end, fn obligation ->
+      {:obligation_reified, %{obligation: elem(obligation, 0)}}
+    end)
+  end
+
   # Obligations are proved by lookups, not by the polynomial.
   @spec stripped(Ast.pred()) :: Ast.pred()
   defp stripped(pred) do
@@ -513,13 +695,6 @@ defmodule Zkfol.Uair do
       {:conj, parts} -> {:conj, Enum.reject(parts, &obligation?/1)}
       node -> node
     end)
-  end
-
-  # After `bounded_expressions/2` every natural is over a cell.
-  @spec naturals([Ast.pred()]) :: [pos_integer()]
-  defp naturals(obligations) do
-    bounded = for {:natural, t} <- obligations, do: t
-    bounded |> Enum.map(&elem(Ast.read(&1), 0)) |> Enum.uniq() |> Enum.sort()
   end
 
   @spec models(Ast.pred(), Interpretation.t()) :: :ok | {:error, Refusal.t()}
@@ -645,7 +820,9 @@ defmodule Zkfol.Uair do
   @spec selected([{[integer()], [[cell()]]}], %{row() => non_neg_integer()}, pos_integer()) ::
           [ZincPlus.Selected.t()]
   defp selected(tables, cols, len) do
-    for {values, selections} <- Enum.group_by(tables, &elem(&1, 0), &elem(&1, 1)) do
+    groups = Enum.group_by(tables, &elem(&1, 0), &elem(&1, 1))
+
+    for {values, selections} <- Enum.sort(groups) do
       {columns, selections} = slotted(Enum.concat(selections), cols, len)
       %ZincPlus.Selected{columns: columns, values: values, selections: selections}
     end

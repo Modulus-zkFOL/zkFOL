@@ -25,7 +25,10 @@ defmodule Zkfol.MixProject do
       {:event_broker, "~> 1.1.1"},
       {:rustler, "~> 0.38.0", runtime: false},
       {:gt_bridge, "~> 0.20.1", override: true},
-      {:al, git: "https://merge-base.com/aleph/AL.git", tag: "0.6.1"},
+      # AL 0.6.1, from our own copy of it.
+      {:al,
+       git: "https://github.com/Modulus-zkFOL/AL.git",
+       ref: "0885c74dd0d683f251b22f389d9e74a8188d7ddd"},
       {:typed_struct, "~> 0.3"},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]

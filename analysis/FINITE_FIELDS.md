@@ -1,4 +1,4 @@
-# Arithmetising First-Order Logic over Prime and Binary Fields
+# Arithmetising First-Order Logic over Prime and Binary Fields - zkFOL Plus
 
 *What zkFOL's logic needs from a field*
 

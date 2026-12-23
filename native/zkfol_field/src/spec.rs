@@ -170,7 +170,11 @@ impl Spec {
         })?;
         let permuted = r.list(8, |r| {
             let columns = r.list(4, column)?;
-            let pairs = r.list(8, |r| Ok((cells(r, &columns)?, cells(r, &columns)?)))?;
+            let pairs = r.list(8, |r| {
+                let refusal = r.refuse("a pair of sides that hold as many cells each");
+                let sides = (cells(r, &columns)?, cells(r, &columns)?);
+                (sides.0.len() == sides.1.len()).then_some(sides).ok_or(refusal)
+            })?;
             Ok(Permuted { pairs })
         })?;
         let ties = r.list(13, |r| {

@@ -16,11 +16,11 @@ use p3_commit::Pcs;
 use p3_field::{Algebra, PrimeField64, TwoAdicField};
 use p3_uni_stark::{Domain, PcsError, PcsProverError, Val};
 use rand::rngs::StdRng;
+use zkfol_field::layout::Layout;
 use zkfol_field::{Refusal, Spec, Statement};
 
 use crate::air::ZkfolAir;
 use crate::config::Suite;
-use crate::layout::Layout;
 use crate::security::Setup;
 use crate::trace;
 

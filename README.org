@@ -295,7 +295,7 @@ neither:
   config :zkfol, plonky3: false
 
   # Prove faster, on processors like the one that builds it and no others.
-  config :zkfol, Zkfol.Plonky3.Native, env: [{"RUSTFLAGS", "-C target-cpu=native"}]
+  config :zkfol, Zkfol.FieldProver.Plonky3, env: [{"RUSTFLAGS", "-C target-cpu=native"}]
 #+end_src
 
 * Documentation

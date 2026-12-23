@@ -63,9 +63,10 @@ stops at `Derived`; only proving needs the lowering, which is why it runs last:
   columns; `Zkfol.Prover` proves it on Zinc+. Mode is a sum: `Uair.Plain | Composed`
   (`Composed` = Section 4 lowering for unscheduled pointers; its reads prove
   natively on Zinc+'s pointer query).
-- `Zkfol.Plonky3`: the prover over a prime field, for `prover: :plonky3`. It takes the split
+- `Zkfol.FieldProver`: the prover over a prime field, for `prover: :plonky3`. It takes the split
   shape (`Uair.emit/5`), answers its caller with statement and proof bytes, and verifies
-  from those alone. Its crates are `native/zkfol_plonky3` and `native/zkfol_field`.
+  from those alone. Its crate is `native/zkfol_plonky3`, and `native/zkfol_field` holds what is
+  no prover's own: the statement, its bounds and its rules.
 - `Zkfol`: the front door, `compile/2` / `emit/2`, journalling the whole act, and
   `verify/2` for a field prover's bytes.
 

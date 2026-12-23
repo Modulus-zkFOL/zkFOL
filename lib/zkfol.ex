@@ -6,10 +6,10 @@ defmodule Zkfol do
   `use Zkfol` imports the relation macros and the FOL and primitive standard libraries.
   """
 
+  alias Zkfol.FieldProver
   alias Zkfol.Lang
   alias Zkfol.Log
   alias Zkfol.Pipeline
-  alias Zkfol.Plonky3
   alias Zkfol.Prover
   alias Zkfol.Query
   alias Zkfol.Refusal
@@ -49,8 +49,8 @@ defmodule Zkfol do
 
   Take the statement from someone you trust, not from the prover: it says what is proved.
   """
-  @spec verify(binary(), binary()) :: {:ok, Plonky3.Proven.t()} | {:error, Refusal.t()}
-  defdelegate verify(statement, proof), to: Plonky3
+  @spec verify(binary(), binary()) :: {:ok, FieldProver.Proven.t()} | {:error, Refusal.t()}
+  defdelegate verify(statement, proof), to: FieldProver
 
   @spec taken(target(), keyword(), Log.Args.entry()) :: Log.Run.t()
   defp taken(target, opts, entry) do

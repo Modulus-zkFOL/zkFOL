@@ -46,6 +46,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 use std::ops::{Add, Mul};
 
+use ethnum::I256;
+
 use crate::spec::{eval, Lookup, Op, Spec};
 use crate::{Field, Options, Refusal};
 
@@ -55,7 +57,8 @@ pub enum Bound {
     /// The verifier has the cells.
     Public,
     /// Every cell lies in `[0, 2^bits)`. One bit is a Boolean column. As many bits as the
-    /// modulus has hold of every element of the field, so that is no check at all.
+    /// modulus has hold of every element of the field, so that is no check at all. Any other
+    /// bound is of 63 bits at the most, as many as a cell of a witness can have.
     Bits(u32),
 }
 
@@ -66,18 +69,18 @@ pub fn check(spec: &Spec, bounds: &[Bound], field: Field) -> Result<(), Refusal>
         hold(column, cells, top(limits[column], field))?;
     }
     for (column, (bound, &limit)) in bounds.iter().zip(&limits).enumerate() {
-        match *bound {
-            Bound::Bits(bits) if bits > limit => {
-                return Err(Refusal::BoundTooWide { column, bits, limit })
+        if let Bound::Bits(bits) = *bound {
+            let limit = if bits < field.bits() { limit.min(longest(field)) } else { limit };
+            if bits > limit {
+                return Err(Refusal::BoundTooWide { column, bits, limit });
             }
-            _ => {}
         }
     }
     let mut values = spec.selected.iter().flat_map(|group| &group.values);
-    if let Some(&value) = values.find(|&&value| value >= field.modulus()) {
+    if let Some(&value) = values.find(|&&value| I256::from(value) >= field.modulus()) {
         return Err(Refusal::ValueOutOfRange { value });
     }
-    let tops: Vec<i128> = bounds
+    let tops: Vec<I256> = bounds
         .iter()
         .enumerate()
         .map(|(column, bound)| match *bound {
@@ -87,7 +90,7 @@ pub fn check(spec: &Spec, bounds: &[Bound], field: Field) -> Result<(), Refusal>
         .collect();
     for root in 0..spec.program.num_roots() {
         let mut factors = spec.program.factors(root);
-        let modulus = field.modulus().into();
+        let modulus = field.modulus();
         if factors.any(|factor| !interval(spec, |column| tops[column], factor).within(modulus)) {
             return Err(Refusal::ConstraintWraps { root });
         }
@@ -102,7 +105,7 @@ pub fn check(spec: &Spec, bounds: &[Bound], field: Field) -> Result<(), Refusal>
 /// it. The module says what they tell a reader.
 pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<Bound>, Refusal> {
     let Options { field, private, .. } = *options;
-    let public: Vec<i128> = spec.public.iter().map(|cells| most(cells)).collect();
+    let public: Vec<I256> = spec.public.iter().map(|cells| most(cells)).collect();
     let columns = || spec.public.iter().chain(witness);
     let holds = |bits: &[u32]| {
         let tops = bits.iter().map(|&bits| top(bits, field));
@@ -111,7 +114,7 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
     // Whether a factor keeps to one part in `room` of what the field has room for.
     let fits = |bits: &[u32], factor, room| {
         let top = |c: usize| public.get(c).copied().unwrap_or_else(|| top(bits[c], field));
-        interval(spec, top, factor).within(i128::from(field.modulus()) / room)
+        interval(spec, top, factor).within(field.modulus() / room)
     };
 
     let mut bits = limits(spec, field);
@@ -128,6 +131,7 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
             bits[column] = bits[column].min(limbs);
         }
     }
+    let longest = longest(field);
     for root in 0..spec.program.num_roots() {
         for factor in spec.program.factors(root) {
             if fits(&bits, factor, 1) {
@@ -140,7 +144,7 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
                 .collect();
             let before = bits.clone();
             if private {
-                let widths = |room| (1..field.bits()).rev().map(move |width| (room, width));
+                let widths = |room| (1..=longest).rev().map(move |width| (room, width));
                 let narrowed = widths(2).chain(widths(1)).find(|&(room, width)| {
                     read.iter().for_each(|&column| bits[column] = width.min(before[column]));
                     fits(&bits, factor, room)
@@ -157,7 +161,9 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
                     while !growing.is_empty() {
                         growing.retain(|&column| {
                             bits[column] += 1;
-                            let grows = bits[column] <= before[column] && fits(&bits, factor, 1);
+                            let taken = bits[column] <= longest || bits[column] == field.bits();
+                            let grows =
+                                taken && bits[column] <= before[column] && fits(&bits, factor, 1);
                             bits[column] -= u32::from(!grows);
                             grows
                         });
@@ -170,7 +176,7 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
                 }
                 for column in read {
                     let limbs = needs[column].next_multiple_of(spec.limb_bits());
-                    let limbs = limbs.min(before[column]);
+                    let limbs = limbs.min(before[column]).min(longest);
                     for width in once(before[column]).chain((needs[column]..=limbs).rev()) {
                         bits[column] = width;
                         if fits(&bits, factor, 1) {
@@ -200,26 +206,35 @@ fn limits(spec: &Spec, field: Field) -> Vec<u32> {
     limits
 }
 
+/// The most bits that a column can be held to. No cell of a witness has more, so past those a
+/// bound is worth nothing but leaving the column unchecked, and a prover cuts no wider one.
+fn longest(field: Field) -> u32 {
+    field.bits().min(i64::BITS) - 1
+}
+
 /// The largest number below the modulus that `bits` bits spell.
-fn top(bits: u32, field: Field) -> i128 {
-    i128::from(field.modulus()).min(1 << bits) - 1
+fn top(bits: u32, field: Field) -> I256 {
+    match bits < field.bits() {
+        true => (I256::ONE << bits) - 1,
+        false => field.modulus() - 1,
+    }
 }
 
 /// Refuse a cell outside `[0, most]`.
-fn hold(column: usize, cells: &[i64], most: i128) -> Result<(), Refusal> {
-    match cells.iter().position(|&cell| !(0..=most).contains(&cell.into())) {
+fn hold(column: usize, cells: &[i64], most: I256) -> Result<(), Refusal> {
+    match cells.iter().position(|&cell| !(I256::ZERO..=most).contains(&I256::from(cell))) {
         Some(row) => Err(Refusal::CellOutOfRange { column, row, value: cells[row], most }),
         None => Ok(()),
     }
 }
 
 /// The largest of `cells`.
-fn most(cells: &[i64]) -> i128 {
-    cells.iter().copied().max().map_or(0, i128::from)
+fn most(cells: &[i64]) -> I256 {
+    cells.iter().copied().max().map_or(I256::ZERO, I256::from)
 }
 
-fn bit_length(value: i128) -> u32 {
-    i128::BITS - value.leading_zeros()
+fn bit_length(value: I256) -> u32 {
+    I256::BITS - value.leading_zeros()
 }
 
 /// The columns that a root adds up to 1, as one does the selectors of a disjunction's
@@ -239,22 +254,22 @@ fn flags(spec: &Spec) -> Vec<usize> {
 
 /// The interval a program's value lies in, for cells from 0 to the `top` of their column. A
 /// shift reads a cell of its column or zero.
-fn interval(spec: &Spec, top: impl Fn(usize) -> i128, ops: &[Op]) -> Interval {
+fn interval(spec: &Spec, top: impl Fn(usize) -> I256, ops: &[Op]) -> Interval {
     let leaf = |op| match (op, spec.source(op)) {
         (Op::Const(k), _) => Interval(Some((k.into(), k.into()))),
-        (_, Some(shift)) => Interval(Some((0, top(shift.column)))),
+        (_, Some(shift)) => Interval(Some((I256::ZERO, top(shift.column)))),
         _ => unreachable!("a leaf is a constant or reads a column"),
     };
     eval(ops, leaf).pop().expect("a factor leaves one value")
 }
 
-/// A closed interval of integers, or nothing known once an end leaves `i128`.
+/// A closed interval of integers, or nothing known once an end leaves `I256`.
 #[derive(Clone, Copy, Debug)]
-struct Interval(Option<(i128, i128)>);
+struct Interval(Option<(I256, I256)>);
 
 impl Interval {
     /// Whether every value lies strictly between `-limit` and `limit`.
-    fn within(self, limit: i128) -> bool {
+    fn within(self, limit: I256) -> bool {
         self.0.is_some_and(|(lo, hi)| -limit < lo && hi < limit)
     }
 }

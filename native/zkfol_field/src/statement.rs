@@ -8,12 +8,12 @@
 //! magic      4   "ZKFP"
 //! version    1   0x01
 //! prover     1   1 = Plonky3
-//! field      1   1 = Goldilocks, 2 = KoalaBear
-//! security   1   the proven bits the proof must reach, at least 100
+//! field      1   1 = Goldilocks, 2 = KoalaBear, one that the prover proves over
+//! security   1   the bits of security the proof must reach, at least 100
 //! private    1   0 = no privacy claimed, 1 = zero knowledge
 //! bounds         n x u8, a 32-bit big-endian count first, one per column:
-//!                0 = public, 1 = Boolean, w from 2 up = every cell in [0, 2^w), where
-//!                the modulus's own length, 64 or 31, leaves nothing to check
+//!                0 = public, 1 = Boolean, w from 2 to 63 = every cell in [0, 2^w), and
+//!                the modulus's own length = nothing to check
 //! spec           the ZKFS bytes, unchanged, to the end
 //! ```
 //!
@@ -21,6 +21,7 @@
 //! trace's length and what [`bounds`](crate::bounds) says the bounds tell. A prover absorbs
 //! [`Statement::digest`], the SHA-256 of all of it, before its first commitment.
 
+use ethnum::I256;
 use sha2::{Digest, Sha256};
 
 use crate::bounds::{self, Bound};
@@ -30,8 +31,8 @@ use crate::{Refusal, Spec};
 const MAGIC: &[u8; 4] = b"ZKFP";
 const VERSION: u8 = 1;
 
-/// The least security accepted, in proven bits. The level is in the statement, so a verifier
-/// without a floor would take whatever level the statement's writer chose.
+/// The least security accepted, in bits. The level is in the statement, so a verifier without a
+/// floor would take whatever level the statement's writer chose.
 pub const LEAST_SECURITY: u8 = 100;
 
 /// The proof system a statement is for.
@@ -39,6 +40,15 @@ pub const LEAST_SECURITY: u8 = 100;
 #[repr(u8)]
 pub enum Prover {
     Plonky3 = 1,
+}
+
+impl Prover {
+    /// The fields it proves over, the one it takes unasked first.
+    pub const fn fields(self) -> &'static [Field] {
+        match self {
+            Prover::Plonky3 => &[Field::Goldilocks, Field::KoalaBear],
+        }
+    }
 }
 
 /// The prime field the constraints are checked in.
@@ -53,16 +63,16 @@ pub enum Field {
 }
 
 impl Field {
-    pub const fn modulus(self) -> u64 {
+    pub const fn modulus(self) -> I256 {
         match self {
-            Field::Goldilocks => 0xffff_ffff_0000_0001,
-            Field::KoalaBear => 0x7f00_0001,
+            Field::Goldilocks => I256::new(0xffff_ffff_0000_0001),
+            Field::KoalaBear => I256::new(0x7f00_0001),
         }
     }
 
     /// The bit length of the modulus.
-    pub const fn bits(self) -> u32 {
-        u64::BITS - self.modulus().leading_zeros()
+    pub fn bits(self) -> u32 {
+        I256::BITS - self.modulus().leading_zeros()
     }
 }
 
@@ -115,6 +125,15 @@ impl Statement {
             .collect()
     }
 
+    /// Read a statement that `prover` is to check, and refuse one that is for another.
+    pub fn read_for(prover: Prover, bytes: &[u8]) -> Result<Statement, Refusal> {
+        let statement = Statement::read(bytes)?;
+        match statement.prover == prover {
+            true => Ok(statement),
+            false => Err(Refusal::NotAStatement { at: 5, wanted: "this prover's number" }),
+        }
+    }
+
     /// Read a statement, and refuse one whose bounds let a constraint wrap.
     pub fn read(bytes: &[u8]) -> Result<Statement, Refusal> {
         let mut r = Reader::new(bytes);
@@ -125,12 +144,10 @@ impl Statement {
             1 => Prover::Plonky3,
             _ => return Err(refusal),
         };
-        let refusal = r.refuse("a known field");
-        let field = match r.u8()? {
-            1 => Field::Goldilocks,
-            2 => Field::KoalaBear,
-            _ => return Err(refusal),
-        };
+        let refusal = r.refuse("a field the prover proves over");
+        let field = r.u8()?;
+        let mut fields = prover.fields().iter().copied();
+        let field = fields.find(|&own| own as u8 == field).ok_or(refusal)?;
         let security = r.u8()?;
         if security < LEAST_SECURITY {
             return Err(Refusal::SecurityTooLow { bits: security, least: LEAST_SECURITY });

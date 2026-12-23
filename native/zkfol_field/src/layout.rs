@@ -1,4 +1,5 @@
-//! How a statement is laid out on one Plonky3 AIR.
+//! How a statement is laid out on one trace, for a proof system with constraints on its rows
+//! and lookups between them.
 //!
 //! The committed columns are the trace's own, public ones included, and then what the
 //! layout adds: a copy per long shift, the limbs of wide range checks, and a count per
@@ -8,11 +9,22 @@
 //! Every lookup stays inside this one AIR, so an honest proof's lookup terminal is zero
 //! whatever the witness is.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use p3_field::Field;
-use zkfol_field::{Bound, Cell, Spec, Statement};
+use crate::{limited, Bound, Cell, Refusal, Spec, Statement};
+
+/// The most columns committed. A Boolean one takes a byte to state and half a kilobyte to
+/// check.
+pub const MOST_COLUMNS: usize = 1 << 14;
+
+/// The most periodic cells computed, 128 MiB of them at eight bytes a cell and as much again
+/// to work on. A statement asks for a whole column of them with a few bytes.
+const MOST_PERIODIC: usize = 1 << 24;
+
+/// The most lookup messages a row sends. Packing them takes time in their square, and their
+/// sum is an expression that nests as deep as there are of them.
+const MOST_MESSAGES: usize = 1 << 12;
 
 /// A column both sides compute from the statement.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,20 +49,26 @@ impl Periodic {
         }
     }
 
-    pub fn column<F: Field>(&self, spec: &Spec, height: usize) -> Vec<F> {
+    /// The cells over one period, each number as the `element` it is.
+    pub fn column<E: Clone>(
+        &self,
+        spec: &Spec,
+        height: usize,
+        element: impl Fn(i128) -> E,
+    ) -> Vec<E> {
         match self {
             Periodic::Row | Periodic::Table(_) => {
-                (0..self.period(height)).map(F::from_usize).collect()
+                (0..self.period(height)).map(|i| element(i as i128)).collect()
             }
             Periodic::Rows(rows) => {
-                (0..height).map(|i| F::from_bool(rows.contains(&i))).collect()
+                (0..height).map(|i| element(rows.contains(&i).into())).collect()
             }
             Periodic::Public(column) => {
-                padded(&spec.public[*column], height).map(F::from_i64).collect()
+                padded(&spec.public[*column], height).map(|cell| element(cell.into())).collect()
             }
             Periodic::Cells(cells) => {
-                let mut column = F::zero_vec(height);
-                cells.iter().for_each(|&(row, value)| column[row] = F::from_u64(value));
+                let mut column = vec![element(0); height];
+                cells.iter().for_each(|&(row, value)| column[row] = element(value.into()));
                 column
             }
         }
@@ -163,9 +181,11 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Lay out `statement` on at least `least` rows.
-    pub fn new(statement: &Statement, least: usize) -> Layout {
+    /// Lay out `statement` on at least `least` rows, or refuse one that asks for too much.
+    pub fn new(statement: &Statement, least: usize) -> Result<Layout, Refusal> {
         let spec = &statement.spec;
+        // A column of one byte in the statement is several in the layout.
+        limited("columns", spec.num_cols, MOST_COLUMNS)?;
         let rows = spec.rows();
         let mut columns =
             Columns { width: spec.num_cols, periodic: Vec::new(), known: HashMap::new() };
@@ -275,7 +295,9 @@ impl Layout {
         let gate = (height > rows).then(|| columns.periodic(Periodic::Rows(0..rows - 1)));
 
         let Columns { width, periodic, .. } = columns;
-        Layout {
+        limited("columns", width, MOST_COLUMNS)?;
+        limited("periodic cells", periodic.len() * height, MOST_PERIODIC)?;
+        let layout = Layout {
             height,
             width,
             periodic,
@@ -289,7 +311,18 @@ impl Layout {
             ties,
             constants,
             public,
-        }
+        };
+        limited("lookup messages", layout.messages(), MOST_MESSAGES)?;
+        Ok(layout)
+    }
+
+    /// The columns read on the next row as well as on their own.
+    pub fn nexts(&self) -> BTreeSet<usize> {
+        let shifted = self.downs.iter().filter_map(|down| match *down {
+            Down::Next(column) => Some(column),
+            Down::Copy(_) => None,
+        });
+        shifted.chain(self.constants.iter().copied()).collect()
     }
 
     /// How many lookup messages a row sends.

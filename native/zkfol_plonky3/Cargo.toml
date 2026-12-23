@@ -28,7 +28,7 @@ p3-uni-stark = { git = "https://github.com/Plonky3/Plonky3.git", rev = "0d803737
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 rand = "0.10"
 rustler = "0.38"
-zkfol_field = { path = "../zkfol_field" }
+zkfol_field = { path = "../zkfol_field", features = ["nif"] }
 
 [profile.release]
 opt-level = 3

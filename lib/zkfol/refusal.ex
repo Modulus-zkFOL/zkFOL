@@ -136,6 +136,9 @@ defmodule Zkfol.Refusal do
 
   defp said({:statement_unread, %{said: said}}), do: {:restructure, said}
 
+  defp said({:statement_too_large, %{said: said}}),
+    do: {:out_of_range, "#{said}; another prover may take it"}
+
   defp said({:precedes_base_case, %{n: n, base: base}}),
     do: {:out_of_range, "n=#{n} precedes the base case index #{base}"}
 
@@ -220,8 +223,8 @@ defmodule Zkfol.Refusal do
   defp said({:prover_timeout, %{intent: id}}),
     do: {:transport, "the prover did not settle intent #{id} in time"}
 
-  defp said({:prover_not_built, _detail}),
-    do: {:transport, "Plonky3 is not built here: `config :zkfol, plonky3: false` left it out"}
+  defp said({:prover_not_built, %{prover: prover}}),
+    do: {:transport, "#{prover} is not built here: `config :zkfol, #{prover}: true` builds it"}
 
   defp said({:prover_died, _detail}), do: {:transport, "the prover died before the verdict"}
   defp said({:prover_failed, %{said: said}}), do: {:transport, said}

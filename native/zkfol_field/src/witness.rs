@@ -5,6 +5,8 @@
 
 use std::ops::{Add, Mul};
 
+use ethnum::I256;
+
 use crate::refusal::Rule;
 use crate::spec::{eval, Cell, Op, Spec};
 use crate::Refusal;
@@ -19,7 +21,7 @@ pub fn check(spec: &Spec, columns: &[Vec<i64>]) -> Result<(), Refusal> {
     let violated = |rule, index, row| Err(Refusal::Violated { rule, index, row });
 
     for lookup in &spec.lookups {
-        let outside = |&v: &i64| !(0..1i128 << lookup.width).contains(&v.into());
+        let outside = |&v: &i64| !(0..1i128 << lookup.width).contains(&i128::from(v));
         if let Some(row) = columns[lookup.column].iter().position(outside) {
             return violated(Rule::Word, lookup.column, row);
         }
@@ -30,14 +32,14 @@ pub fn check(spec: &Spec, columns: &[Vec<i64>]) -> Result<(), Refusal> {
                 (Op::Const(k), _) => Exact(Some(k.into())),
                 (_, Some(from)) => {
                     let cell = columns[from.column].get(row + from.amount);
-                    Exact(Some(cell.map_or(0, |&cell| cell.into())))
+                    Exact(Some(cell.map_or(I256::ZERO, |&cell| cell.into())))
                 }
                 _ => unreachable!("a leaf is a constant or reads a column"),
             })
         };
         let roots = values(spec.program.ops());
-        if let Some(root) = roots.iter().position(|value| value.0 != Some(0)) {
-            // A factor past `i128` is past every field too, and that is what is wrong then.
+        if let Some(root) = roots.iter().position(|value| value.0 != Some(I256::ZERO)) {
+            // A factor past `I256` is past every field too, and that is what is wrong then.
             if spec.program.factors(root).any(|factor| values(factor)[0].0.is_none()) {
                 return Err(Refusal::ConstraintWraps { root });
             }
@@ -87,10 +89,10 @@ pub fn check(spec: &Spec, columns: &[Vec<i64>]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// An integer, or nothing known once it leaves `i128`. Zero times anything is zero, so a
+/// An integer, or nothing known once it leaves `I256`. Zero times anything is zero, so a
 /// root with a vanishing factor vanishes however large its other factors are.
 #[derive(Clone, Copy)]
-struct Exact(Option<i128>);
+struct Exact(Option<I256>);
 
 impl Add for Exact {
     type Output = Exact;
@@ -105,7 +107,7 @@ impl Mul for Exact {
 
     fn mul(self, other: Exact) -> Exact {
         match (self.0, other.0) {
-            (Some(0), _) | (_, Some(0)) => Exact(Some(0)),
+            (Some(I256::ZERO), _) | (_, Some(I256::ZERO)) => Exact(Some(I256::ZERO)),
             (a, b) => Exact(a.zip(b).and_then(|(a, b)| a.checked_mul(b))),
         }
     }

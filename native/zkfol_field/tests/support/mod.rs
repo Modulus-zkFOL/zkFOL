@@ -22,7 +22,7 @@
 // Each test that includes this module uses its own part of it.
 #![allow(dead_code)]
 
-use zkfol_field::Field;
+use zkfol_field::{Field, Op};
 
 /// A statement and its trace.
 #[derive(Clone)]
@@ -54,7 +54,7 @@ macro_rules! fixtures {
     };
 }
 
-/// Every statement, the smallest of the register machines included.
+/// Every statement, the smallest of the register machines included. `pick` has no lookups.
 pub fn fixtures() -> Vec<Fixture> {
     let mut fixtures = fixtures![
         "bounds_42",
@@ -62,6 +62,7 @@ pub fn fixtures() -> Vec<Fixture> {
         "fib_regs_89",
         "hopped_64",
         "paid_2p40",
+        "pick",
         "power_2p32",
         "sudoku_9x9"
     ];
@@ -96,6 +97,27 @@ pub fn regs_mod(name: &'static str, n: usize) -> Fixture {
     cells.extend([column(&|row| steps[row][0]), column(&|_| 1), column(&|_| 0)]);
     cells.extend([column(&|row| 1 - step(row)), column(&step)]);
     Fixture { name, spec, cells }
+}
+
+/// The spec of one constraint over private columns of two rows.
+pub fn one_constraint(columns: u32, ops: &[Op]) -> Vec<u8> {
+    let mut bytes = b"ZKFS\x02".to_vec();
+    [1, columns, 0].iter().for_each(|n: &u32| bytes.extend(n.to_be_bytes()));
+    bytes.extend([0; 5]);
+    bytes.extend((ops.len() as u32).to_be_bytes());
+    for op in ops {
+        let (op, arg) = match *op {
+            Op::Up(column) => (0, column as i64),
+            Op::Down(shift) => (1, shift as i64),
+            Op::Const(k) => (2, k),
+            Op::Add => (3, 0),
+            Op::Mul => (4, 0),
+        };
+        bytes.push(op);
+        bytes.extend(arg.to_be_bytes());
+    }
+    bytes.extend([0; 20]);
+    bytes
 }
 
 /// A trace that breaks a rule.

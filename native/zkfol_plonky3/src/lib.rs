@@ -37,11 +37,10 @@
 //! [`Refusal::Stopped`]. Each call runs on a stack of its own, so it asks little of the
 //! caller's.
 
-use std::{io, thread};
-
 use rand::rngs::{StdRng, SysRng};
 use rand::SeedableRng;
-use zkfol_field::{bounds, witness, Prover, Spec, Statement};
+use zkfol_field::trace::columns;
+use zkfol_field::{caught, stated, Proved, Prover, Statement};
 pub use zkfol_field::{Field, Options, Refusal};
 
 use crate::config::{goldilocks, koala_bear};
@@ -49,7 +48,6 @@ use crate::stark::Stark;
 
 mod air;
 mod config;
-mod layout;
 mod nif;
 mod security;
 mod stark;
@@ -88,25 +86,15 @@ use with_suite;
 ///
 /// A witness that breaks a rule is refused by the rule, and a statement that cannot be
 /// proved in the field, or not at the security asked for, is refused before any proving.
-pub fn prove(
-    spec: &[u8],
-    witness: &[Vec<i64>],
-    options: &Options,
-) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
+pub fn prove(spec: &[u8], witness: &[Vec<i64>], options: &Options) -> Proved {
     caught(|| {
-        let read = Spec::read(spec)?;
-        let cells = [&read.public, witness].concat();
-        witness::check(&read, &cells)?;
-        let bounds = bounds::plan(&read, witness, options)?;
-        let bytes = Statement::write(Prover::Plonky3, options, &bounds, spec);
-        // What is proved is what a verifier will read.
-        let statement = Statement::read(&bytes)?;
+        let (bytes, statement, cells) = stated(Prover::Plonky3, spec, witness, options)?;
         // What blinds a proof comes from the system, for each proof anew.
         let rng = StdRng::try_from_rng(&mut SysRng)
             .map_err(|error| Refusal::Stopped { said: error.to_string() })?;
         let proof = with_suite!(options, S => {
             let stark = Stark::<S>::new(&statement, rng)?;
-            stark.prove(&trace::columns(&stark.layout, &cells))
+            stark.prove(&columns(&stark.layout, &cells))
         })?;
         Ok((bytes, proof))
     })
@@ -118,32 +106,9 @@ pub fn prove(
 /// has in mind: their digest, or the `ZKFS` bytes they end in.
 pub fn verify(statement: &[u8], proof: &[u8]) -> Result<(), Refusal> {
     caught(|| {
-        let statement = Statement::read(statement)?;
-        // The one prover there is. Another makes this a choice, and this line an error.
-        let Prover::Plonky3 = statement.prover;
+        let statement = Statement::read_for(Prover::Plonky3, statement)?;
         with_suite!(statement.options, S => {
             Stark::<S>::new(&statement, StdRng::from_seed([0; 32]))?.verify(proof)
         })
     })
-}
-
-/// The stack a call runs on. The widest statement taken needs half a mebibyte, for sums that
-/// nest as deep as they have terms, and the BEAM's dirty schedulers have less to give.
-const STACK: usize = 8 << 20;
-
-/// Run `work` on a stack of its own, with a panic as a refusal. No one could catch a stack
-/// that overflows, and it would take the caller's whole process with it.
-fn caught<T: Send>(work: impl FnOnce() -> Result<T, Refusal> + Send) -> Result<T, Refusal> {
-    let ended: io::Result<_> = thread::scope(|scope| {
-        Ok(thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work)?.join())
-    });
-    let said = match ended {
-        Ok(Ok(answer)) => return answer,
-        Ok(Err(panic)) => match panic.downcast_ref::<String>() {
-            Some(said) => said.clone(),
-            None => panic.downcast_ref().map_or("a panic", |said: &&str| said).into(),
-        },
-        Err(error) => error.to_string(),
-    };
-    Err(Refusal::Stopped { said })
 }

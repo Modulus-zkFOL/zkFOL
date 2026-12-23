@@ -77,7 +77,6 @@
 - Plonky3 ~0d80373~, on Rust 1.97.0.
 - Where they are asked for, halo2_proofs 0.4.2, Stwo ~27d1eff~ on Rust
   nightly-2026-11-30, and Binius64 ~487127b~ on Rust 1.98.1.
-- AL 0.6.1 is fetched from [[https://github.com/Modulus-zkFOL/AL][our own copy]] of it, at the same commit.
 
 * V0.7.0
 ** Features

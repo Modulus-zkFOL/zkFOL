@@ -395,7 +395,6 @@ public issue.
 
 - The compiler: [[https://github.com/zkFOL/zkfol][zkFOL]] by Jeremy Ornelas and Murdoch J. Gabbay.
 - The solver: [[https://merge-base.com/aleph/AL][AL]], the logic programming engine that finds witnesses.
-  The build takes it from [[https://github.com/Modulus-zkFOL/AL][a copy we keep]].
 - The logic: M. J. Gabbay,
   [[https://eprint.iacr.org/2024/954][Arithmetisation of computation via polynomial semantics for first-order logic]],
   and M. J. Gabbay and A. Mendelsohn, /Integer SNARKs for First-Order Logic/,

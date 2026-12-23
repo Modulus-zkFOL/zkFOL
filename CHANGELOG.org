@@ -1,5 +1,12 @@
 * zkFOL Plus, unreleased
 ** Features
+- ~Zkfol.Contract.build/3~ turns a relation into the rule for spending a
+  box. The rule reads facts of the transaction that spends it: how much
+  moves, who signed, and at what height. The node fills those facts in.
+- A statement has a fixed byte format, written by ~Zkfol.Uair.Wire~, and a
+  verifier that takes those bytes and the proof's and nothing else.
+  ~Zkfol.Spend.build/3~ gives the commitment that a box carries, the
+  statement and the proof.
 - ~prover: :plonky3~ proves a statement over a prime field, Goldilocks or
   KoalaBear, at 100 proven bits of security or more, and
   ~prover: {:plonky3, private: true}~ hides the numbers in its witness.
@@ -23,8 +30,8 @@
   per branch. A public value of a split statement opens that value alone.
 ** Fixes
 - A comparison holds for any two numbers a statement can carry, up to
-  ~2^62~ apart. Both provers used to refuse one from ~2^32~ apart on, even in
-  a clause that the spend did not take. On Zinc+ a natural has 55 bits from
+  ~2^62~ apart. Numbers ~2^32~ or more apart used to be refused, even in a
+  clause that the spend did not take. On Zinc+ a natural has 55 bits from
   512 steps on and 52 from 2,048, near the widest cell that its code has
   room for there: 54 to 58 bits from 128 steps on, and 32 on the very
   largest. A rule can have a bit less room than it did if it has more
@@ -46,8 +53,9 @@
   commitment. Open a box that is locked already with the version that locked
   it. Every other rule keeps its bytes.
 ** Changes
-- Such a rule is about 30% smaller for Zinc+, by the median of the 725 in our
-  examples, and the longest benchmark proves in about a third less time.
+- A rule with new statement bytes is about 30% smaller for Zinc+, by the
+  median of the 725 in our examples, and the longest benchmark proves in
+  about a third less time.
 - The vesting contract compares its amounts with ~>=~ and ~<~, where it went
   through ~mod(e, 4_294_967_296, _)~. Its rule went from 10,585 to 7,117 bytes
   and its proof from 96,417 to about 71,000. As it was written before, its
@@ -65,9 +73,10 @@
 - A second Rust crate builds with the project, and
   ~config :zkfol, plonky3: false~ leaves it out.
 ** Dependencies
+- Zinc+ ~ad21f9e~, from the ~Modulus-zkFOL/zinc-plus~ fork.
 - Plonky3 ~0d80373~, on Rust 1.97.0.
-- Where they are asked for, halo2_proofs 0.4.2 and Stwo ~27d1eff~, the latter
-  on Rust nightly-2026-11-30.
+- Where they are asked for, halo2_proofs 0.4.2, Stwo ~27d1eff~ on Rust
+  nightly-2026-11-30, and Binius64 ~487127b~ on Rust 1.98.1.
 
 * V0.7.0
 ** Features

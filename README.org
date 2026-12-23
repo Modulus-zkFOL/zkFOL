@@ -290,9 +290,11 @@ your config asks for it, like the backups.
 
 * Research
 
-- [[file:analysis/FINITE_FIELDS.md][Arithmetising First-Order Logic over Prime and Binary Fields]] shows how
-  the logic keeps its exact meaning in the arithmetic that most fast
-  provers use, and gives a constraint shape that is faster on Zinc+ too.
+- [[file:analysis/FINITE_FIELDS.md][zkFOL Plus - Arithmetising First-Order Logic over Prime and Binary Fields]]
+  ([[file:paper/zkfol-plus-prime-and-binary-fields.pdf][PDF]]) shows how the logic keeps its exact meaning in the arithmetic
+  that most fast provers use.  It also gives the constraint shape that the provers
+  over a field take here.  In our prototype that shape also about halved
+  Zinc+'s time on the longest benchmark.
 - [[file:analysis/BACKENDS.md][The backend study]] measures nine real zkFOL statements on Zinc+,
   Plonky3, Stwo and halo2, and records 765 forgery attempts, all refused.
 - [[https://docs.moduluszk.io/research/faster-provers-and-privacy][Faster provers and privacy]] is the short version, for general readers.
@@ -372,11 +374,12 @@ of them:
 
 - [[https://docs.moduluszk.io][Modulus docs]]: the testnet, its boxes and its contracts.
 - =lib/examples/=: every feature as a runnable example.  =mix test= runs
-  them all.
+  them, apart from the benchmarks in =e_bench.ex=.
 - =src/=: views for [[https://gtoolkit.com][Glamorous Toolkit]] that show programs, proofs and
   costs live.  zkFOL's own README, linked in the credits below, explains
   how to load them.
-- [[file:CHANGELOG.org][CHANGELOG.org]]: what changed in each zkFOL release.
+- [[file:CHANGELOG.org][CHANGELOG.org]]: what zkFOL Plus adds, and what changed in each zkFOL
+  release.
 
 If the shell or the tests refuse to start, delete the store in
 =.mnesiastore-<node>= (=.mnesiastore-test= for tests) and try again.

@@ -19,6 +19,9 @@ defmodule Zkfol.Prover do
   @typedoc "Who proves: Zinc+ over the integers, or a field prover and its settings."
   @type choice :: :zinc_plus | FieldProver.name() | {FieldProver.name(), [FieldProver.option()]}
 
+  # Who proves where nobody is named.
+  @default :plonky3
+
   deffilter Settled, intent: pos_integer() do
     %EventBroker.Event{body: %Zkfol.Log.Event{basedon: ^intent}} -> true
     _ -> false
@@ -63,18 +66,20 @@ defmodule Zkfol.Prover do
   def prove(pred, witness, opts \\ []) do
     opts = validate!(opts)
     {claims, len} = {Keyword.get(opts, :claims, []), Keyword.get(opts, :len)}
-    shape = opts |> Keyword.get(:prover, :zinc_plus) |> shape()
+    shape = opts |> Keyword.fetch!(:prover) |> shape()
 
     with {:ok, uair} <- Uair.emit(pred, witness, claims, len, shape),
          do: prove_uair(uair, opts)
   end
 
   @doc """
-  I am `opts`, held to what their prover takes, and I raise at any other. It would be dropped
-  without a word, and it could be a `private:` that stands beside `prover:` and not in it.
+  I am `opts`, held to what their prover takes, with Plonky3 as their prover where they name
+  none. I raise at any other option. It would be dropped without a word, and it could be a
+  `private:` that stands beside `prover:` and not in it.
   """
   @spec validate!(keyword()) :: keyword()
   def validate!(opts) do
+    opts = Keyword.put_new(opts, :prover, @default)
     taken = [:prover, :name, :basedon, :claims, :len]
 
     case chosen(opts) do
@@ -93,13 +98,14 @@ defmodule Zkfol.Prover do
   def shape(_field_prover), do: :split
 
   @doc """
-  I prove `uair` through the log, on Zinc+ unless `:prover` is another `t:choice/0`. `opts`
-  also takes `:name` and `:basedon`, and for Zinc+ `:timeout` and the transport's own.
+  I prove `uair` through the log, on the `t:choice/0` that `:prover` is, and without one on
+  the prover its shape is for: Zinc+ for a summed one and Plonky3 for a split one. `opts` also
+  takes `:name` and `:basedon`, and for Zinc+ `:timeout` and the transport's own.
   """
   @spec prove_uair(Uair.t(), keyword()) ::
           {:ok, Report.t(), pos_integer()} | {:error, Refusal.t()}
   def prove_uair(uair, opts \\ []) do
-    opts = validate!(opts)
+    opts = opts |> Keyword.put_new(:prover, taker(uair.shape)) |> validate!()
     id = Log.push({:prove_requested, Keyword.get(opts, :name)}, Keyword.get(opts, :basedon))
 
     case chosen(opts) do
@@ -108,9 +114,13 @@ defmodule Zkfol.Prover do
     end
   end
 
+  @spec taker(Uair.shape()) :: choice()
+  defp taker(:summed), do: :zinc_plus
+  defp taker(:split), do: @default
+
   @spec chosen(keyword()) :: :zinc_plus | {FieldProver.name(), [FieldProver.option()]}
   defp chosen(opts) do
-    case Keyword.get(opts, :prover, :zinc_plus) do
+    case Keyword.fetch!(opts, :prover) do
       :zinc_plus ->
         :zinc_plus
 

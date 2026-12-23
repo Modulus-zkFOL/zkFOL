@@ -164,7 +164,7 @@ defmodule Zkfol.Uair.Wire do
   defp reads(%Composed{reads: reads}), do: reads
 
   # The public columns whole, at the cube's height: what the verifier reads in the clear.
-  # A cell wider than i64 has no version 1 encoding, so it is refused rather than clipped.
+  # A cell wider than i64 has no encoding here, so it is refused rather than clipped.
   @spec public_cells(Uair.t()) :: {:ok, binary()} | {:error, Refusal.t()}
   defp public_cells(uair) do
     cells = uair.columns |> Enum.take(uair.num_public) |> List.flatten()

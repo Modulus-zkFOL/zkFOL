@@ -107,7 +107,7 @@ defmodule Zkfol.Uair.Composed do
     )
   end
 
-  # Definition 3.1(2): a dynamic pointer holds column indices.
+  # Definition 20(2): a dynamic pointer holds column indices.
   @spec confined([{pos_integer(), pos_integer()}], Interpretation.t()) ::
           :ok | {:error, Refusal.t()}
   defp confined(pairs, witness) do

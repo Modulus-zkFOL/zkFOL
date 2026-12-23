@@ -1,10 +1,10 @@
-# I write each predicate's UAIR out exactly as the NIF receives it, so the Rust
+# I write each predicate's UAIR out exactly as the Zinc+ NIF receives it, so the Rust
 # side can prove the real statement rather than a synthetic stand-in.
 #
-# The proof bytes never reach the BEAM: `Zkfol.ZincPlus` gets a byte count back,
-# not the proof. So the measurement runs on the Rust side, and this is the half
-# that gets it a real payload to work from.
+# The size measurements run on the Rust side, in native/zkfol_zinc_plus/src/measure.rs,
+# and this is the half that gets them a real payload to work from.
 #
+#   mkdir -p /tmp/uairs
 #   MIX_ENV=test DUMP_DIR=/tmp/uairs mix run analysis/dump_uairs.exs
 #   cd native/zkfol_zinc_plus && ZKFOL_UAIR_DIR=/tmp/uairs \
 #     cargo test --release -- --nocapture --test-threads=1 how_far_a_real_proof

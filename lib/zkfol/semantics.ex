@@ -1,7 +1,7 @@
 defmodule Zkfol.Semantics do
   @moduledoc """
   I am the integer semantics of the logic: Figure 3 of the paper, where zero
-  is the one true value and predicates never go negative (Lemma 2.17).
+  is the one true value and predicates never go negative (Lemma 17).
   """
 
   alias Zkfol.Ast

@@ -11,14 +11,20 @@ to `zip-plus/src/merkle.rs`. Purely additive: `MerkleProof` and every existing
 call site are untouched, so applying it changes no behaviour until something
 calls the new path.
 
-Checked on 2026-12-13 against `mariari/zinc-plus` at `55bf115`, the pin zkFOL
-0.7.0 builds on: the patch still applies cleanly there, its eight tests pass, and
-the byte table below comes out the same.
+Checked on 2026-12-13 against `mariari/zinc-plus` at `55bf115`, the pin of zkFOL
+0.7.0: the patch applies cleanly there, its eight tests pass, and the byte table
+below comes out the same.
 
-Apply and test with:
+zkFOL Plus now pins `Modulus-zkFOL/zinc-plus` at `ad21f9e`, which adds a test at
+the end of the same file. `git apply` refuses the patch there, because the lines
+just before it have changed, and `patch -p1` places it correctly at the end of
+the file. Its tests have not been run at that pin.
+
+Apply and test from the root of a zinc-plus checkout, with the path to this
+folder in place of `<patches>`:
 
 ```
-git apply zinc-plus-batched-merkle.patch
+patch -p1 -i <patches>/zinc-plus-batched-merkle.patch
 cargo test -p zip-plus --release multi_proof_tests -- --nocapture
 ```
 

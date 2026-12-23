@@ -1,11 +1,11 @@
 # Performance baseline (2026-07-04)
 
-> **Frozen record (2026-07-08).** The `folzinc`/Python commands referenced below belong to the removed Python proof of concept (branch `attic/python`, and git history); these numbers document what was measured on what was then the code. The living pipeline and its reproducible claims are the Elixir application (`mix test`).
+> **Historical record, July 2026.** This document measures zkFOL's first proof of concept, written in Python and proving on Zinc, the predecessor of Zinc+. That code has been removed. It remains in this repository's git history: `git checkout bd8ecac` brings back the `folzinc` commands and the source files named below. None of these figures describes zkFOL Plus, and what the text calls next or not yet built is as it stood in July 2026. For today's provers and their timings, see the Research section of the main [README](../README.org).
 
 
 ![Fibonacci scaling: rows vs n per route, and n=10000 wall clock per formulation](fibonacci_scaling.svg)
 
-This is the reference point that all future performance work diffs against.
+This was the reference point for the performance work of July 2026.
 Every row below is a real, verified proof (prove + verify both succeeded)
 measured on this machine, except the explicitly refused row.
 
@@ -289,6 +289,8 @@ constraint count is an exact power of two exceeding padded z. Upstream
 finding #3 for the Nethermind list.
 
 ## Reproduction
+
+These commands belong to the proof of concept and need a checkout of `bd8ecac`.
 
 ```sh
 ./setup.sh && ./folzinc build

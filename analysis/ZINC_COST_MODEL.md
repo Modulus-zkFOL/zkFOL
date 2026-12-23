@@ -1,6 +1,6 @@
 # Black-box cost model of Zinc (rev `0c9ed21`, NethermindEth/zinc)
 
-> **Frozen record (2026-07-08).** The `folzinc`/Python commands referenced below belong to the removed Python proof of concept (branch `attic/python`, and git history); these numbers document what was measured on what was then the code. The living pipeline and its reproducible claims are the Elixir application (`mix test`).
+> **Historical record, July 2026.** This document describes Zinc, the prover that zkFOL's first proof of concept used, at the revision named in the title. zkFOL Plus does not run it: its default prover is Zinc+, a later system with a different cost profile. The costs and the compiler guidance below are Zinc's, so do not read them as Zinc+'s. For what a Zinc+ proof costs, see [PROOF_SIZE.md](PROOF_SIZE.md) and the tables in the main [README](../README.org). The proof of concept itself has been removed and remains in this repository's git history at commit `bd8ecac`.
 
 
 Derived 2026-07-04 by code analysis of the pinned checkout
@@ -168,7 +168,7 @@ linear in integer width, independent of F. Measured: fib n=100 = 684 KiB
 
 ## 7. Paper-verified facts (from the full text of eprint 2025/316)
 
-Read 2026-07-04 (local copy: `~/Documents/Papers/Math/ZK-SNARKs/2025-316.pdf`).
+Read 2026-07-04 ([ePrint 2025/316](https://eprint.iacr.org/2025/316)).
 Section/lemma pointers are to the paper.
 
 1. **Decoupling is sound, quantitatively (Lemma 2.1 / Prop 4.6).** If witness

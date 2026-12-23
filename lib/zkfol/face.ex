@@ -221,7 +221,7 @@ defmodule Zkfol.Face do
     }
   end
 
-  @doc "I am the pinned code's parameters, asked of the backend."
+  @doc "I am the parameters of Zinc+'s code, asked of its NIF."
   @spec pcs() :: ZincPlus.pcs_params()
   def pcs, do: ZincPlus.pcs_params()
 

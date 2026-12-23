@@ -1,9 +1,9 @@
-# Zkfol
+# zkFOL Plus
 
-zkFOL in Elixir: the logic of *Integer SNARKs for First-Order Logic* (Gabbay–Mendelsohn),
-arithmetised to a uniform AIR and proved through Zinc+, or over a field through Plonky3,
-Stwo, halo2 or Binius64. A single Elixir application drives every prover **in-process via
-Rustler NIFs** (not an external runner).
+zkFOL Plus builds on zkFOL, the Elixir compiler for the logic of *Integer SNARKs for First-Order
+Logic* (Gabbay and Mendelsohn, in `paper/`). It arithmetises a statement to a uniform AIR and
+proves it through Zinc+, or over a field through Plonky3, Stwo, halo2 or Binius64. A single Elixir
+application drives every prover **in-process via Rustler NIFs** (not an external runner).
 
 ## Conventions (source of truth — read them)
 
@@ -31,17 +31,18 @@ them; do not rely on paraphrase (they evolve):
   `Examples.E<Module>` in via `use ExExample.ExUnit`).
 - `mix dialyzer` — type check.
 - `mix format` — 98-char lines; run before finalizing.
-- One-off: `MIX_ENV=test timeout 60 mix run -e 'Examples.EFacts.factorial()'` (never
-  `--no-halt`; dev's mnesia store belongs to the live GT node). The test env lands
-  every solve on one shared AL branch, so the suite runs in ~2s — run it freely.
+- One-off: `MIX_ENV=test timeout 60 mix run -e 'Examples.EFacts.refusals()'` (never `--no-halt`;
+  dev's mnesia store belongs to the live GT node). The test env lands every solve on one shared AL
+  branch, so the suite is quick once the provers are built. Run it freely.
 - Examples live in `lib/examples/e_<module>.ex`, module `E<Module>`. They are the
   primary verification — **run them, don't reason from signatures**.
 
 ## The pipeline (what compiles a statement to a proof)
 
-A `Zkfol.Statement` flows through a `Zkfol.Pipeline` of passes (each `{module, opts}`),
-its stage a sum-type — `Raw` → `Derived` → `Solved`. Evaluation needs no Φ and
-stops at `Derived`; only proving needs the lowering, which is why it runs last:
+A `Zkfol.Statement` flows through a `Zkfol.Pipeline` of passes (each `{module, opts}`), its stage
+a sum type: `:raw`, then a `Zkfol.Derivation`, then a `Zkfol.Statement.Solved`. Only proving needs
+the lowering to Φ, which is why it runs last. `Zkfol.eval/3` finds answers on AL alone, without
+the pipeline. The modules:
 
 - `Zkfol.Lang` — the relational surface: separate `defrel` clauses generate module
   constructors; `rel do ... end` constructs a relation directly. Calls use Elixir
@@ -50,44 +51,51 @@ stops at `Derived`; only proving needs the lowering, which is why it runs last:
 - `Zkfol.Program` collects referenced definitions and identifies recursive members.
   `Zkfol.Phi` is the last pass: it lowers relations and lays the derivation on their
   allocation, reaching `Solved`.
-- `Zkfol.Al` — the AL backend: runs the statement as clauses, the derivation IS the
-  witness (judged by the oracle). `derived/3` is the run half, `relaid/2` the link
-  half, `solved/3` both in one call. A free count asks the *question* first — the clauses
-  as plain AL (`Al.question/1`), no trace, no size — then the structural ask; refusals
-  are typed (`no_answer` is a finite no, `unresolved_within_budget` outran AL's fixed
-  reduction budget) and nothing searches by witness size. Predicates that call
-  predicates compile to one chain, each column wearing its relation's tag. Surface
-  guards (`x > 2`) steer the derivation and compile into the predicate as slack.
-  `Zkfol.Facts` reads order-2 descriptors; `Zkfol.Doubling` rewrites recurrences to a
-  log-depth kernel.
+- `Zkfol.Al`: the AL backend. It runs the statement as clauses, and the derivation IS the witness
+  (judged by the oracle). `install/3` and `invoke/3` load the clauses and call them, and
+  `derived/3` runs them with tracing and returns the derivation, which `Zkfol.Phi.relaid/2` lays
+  out as the witness. Refusals are typed (`no_answer` is a finite no, `unresolved_within_budget`
+  outran AL's reduction budget) and nothing searches by witness size. `Zkfol.Unfold` replaces a
+  call by its clause where it can. The relations left share one trace, and each has a presence row
+  that is 1 in the columns where its facts stand. Surface guards (`x > 2`) steer the derivation
+  and compile into the predicate as slack. `Zkfol.Facts` reads order-2 descriptors;
+  `Zkfol.Doubling` rewrites recurrences to a log-depth kernel.
 - `Zkfol.Witness` — runs the statement via `Al.derived`; the derivation is the answer.
-- `Zkfol.Uair`: `emit/5` translates a Solved statement to Figure 2 over committed
-  columns; `Zkfol.Prover` proves it on Zinc+. Mode is a sum: `Uair.Plain | Composed`
+- `Zkfol.Uair`: `emit/5` translates a Solved statement to constraints over committed columns, in
+  one of two shapes: `:summed`, the one polynomial of Figure 2, which Zinc+ proves, or `:split`,
+  one constraint per conjunct with a selector per branch (`Uair.Split`), which a prover over a
+  field takes. `Zkfol.Prover` picks the shape for the prover asked for, Zinc+ unless told
+  otherwise. Mode is a sum: `Uair.Plain | Composed`
   (`Composed` = Section 4 lowering for unscheduled pointers; its reads prove
   natively on Zinc+'s pointer query).
 - `Zkfol.FieldProver`: the provers over a field, for `prover: :plonky3`, `:stwo`, `:halo2`
   or `:binius`. They take the split shape (`Uair.emit/5`), answer their caller with statement and
   proof bytes, and verify from those alone. Each has a crate, `native/zkfol_<prover>`, and
   `native/zkfol_field` holds what they share: the statement, its bounds and its rules.
+- `Zkfol.Contract`: a rule that reads the transaction spending it. `build/3` gives the commitment
+  a box carries, with the rule, the descriptor of its facts (`Zkfol.Context`) and the proof.
+  `Zkfol.Spend` does the same for a plain statement, and `Zkfol.Uair.Wire` writes the statement
+  bytes that a box commits to.
 - `Zkfol`: the front door, `compile/2` / `emit/2`, journalling the whole act, and
   `verify/2` for a field prover's bytes.
 
-Cross-cutting: `Zkfol.Ast` (the algebra, Figure 2), `Zkfol.Refusal` (typed refusals —
-`{reason, detail}`, never string errors), `Zkfol.Log` (the command log = the only durable
-state, mnesia; `application.ex` runs `Log.setup` + the `Prover`), `Zkfol.Interpretation`/
-`Semantics` (the witness oracle: an interpretation is Def 2.16's matrix over N, `eval` is
-Figure 3 with `:error` for the undefined cell, `valid?/2` the judgement), `Zkfol.ZincPlus`
-(Zinc+'s NIF boundary). Machinery ships only with a producer: the BitPoly `Lookup` mode and
-`Zkfol.Range` were removed until an emitter exists; their return paths are documented.
+Cross-cutting: `Zkfol.Ast` (the algebra, Figure 2), `Zkfol.Refusal` (typed refusals:
+`{reason, detail}`, never string errors), `Zkfol.Log` (the session's command log, an append-only
+mnesia table in RAM; `application.ex` runs `Log.setup` + the `Prover`),
+`Zkfol.Interpretation`/`Semantics` (the witness oracle: an interpretation is Definition 16's
+matrix over N, `eval` is Figure 3 with `:error` for the undefined cell, `valid?/2` the judgement),
+`Zkfol.ZincPlus` (Zinc+'s NIF boundary). Machinery ships only with a producer: the BitPoly
+`Lookup` mode and `Zkfol.Range` were removed until an emitter exists; their return paths are
+documented.
 
 `src/` is a **Glamorous Toolkit** Tonel package (live views over a uair, the pipeline as
 a graph) that reads the running node over `gt_bridge` — independent of `lib/`.
 
 ## Git workflow
 
-The rules live in the git-conventions skill — read it, don't paraphrase it. The
-shape in one line: topics form a DAG off `base`, one concern each; `next` is a
-rebuildable collector that topics enter only by merge.
+The rules live in the git-conventions skill: read it, don't paraphrase it. This repository has no
+`base` or `next` branch. Topics start from `main`, hold one concern each, and enter `main` by
+merge.
 
 ## Project-specific notes
 

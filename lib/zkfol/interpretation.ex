@@ -1,6 +1,6 @@
 defmodule Zkfol.Interpretation do
   @moduledoc """
-  I am an interpretation of the matrix symbol C, Definition 2.16 of the paper: one
+  I am an interpretation of the matrix symbol C, Definition 16 of the paper: one
   rectangular matrix of integers, `C@i,x` its row `i` column `x`, 1-based.
   """
 

@@ -2,7 +2,7 @@
 
 *What zkFOL's logic needs from a field*
 
-Modulus zkFOL. Technical paper, 20 December 2026; revised 22 December 2026.
+Modulus zkFOL. Technical paper, 20 December 2026; revised 23 December 2026.
 
 ## Abstract
 
@@ -21,8 +21,10 @@ show that Zinc+, which checks integer identities modulo a large prime drawn afte
 needs no new semantics beyond the integrality of the cells a formula reads, and that its
 binary-polynomial columns are read as integers by evaluation at X = 2, which is the mkQ map of
 Integer SNARKs. Finally, we give a constraint shape for zkFOL, with one constraint per top-level
-conjunct and clause selectors for disjunctions. On the longest trace we measured, on four threads,
-it about halves Zinc+'s prove time while giving the same verdict on every trace we tested.
+conjunct and clause selectors for disjunctions. In a prototype on Zinc+ it about halves the prove
+time of the longest trace we measured there, on four threads, while giving the same verdict on every
+trace we tested. zkFOL Plus, which builds on zkFOL, implements this shape and proves statements in
+it over prime fields, with Plonky3, Stwo and halo2, and over a binary field, with Binius64.
 
 **Keywords:** first-order logic, arithmetisation, SNARKs, integer semantics, finite fields, binary
 fields, Zinc+
@@ -84,10 +86,21 @@ provide it.
 
 The eight numbered results are Theorems 1 and 4 to 8 and Propositions 2 and 3. Theorems 5 and 7
 come with proofs of their main statements, Theorem 6 with a proof sketch, and the others with
-arguments. All of
-them except Proposition 3 were also checked by computer on small cases; for Proposition 3 we
-computed the numerical bounds. Section 3.4's constraint shape is a prototype against zkFOL 0.7.0
-and has not been adopted. Appendix A maps each claim to its evidence.
+arguments. All of them except Proposition 3 were also checked by computer on small cases; for
+Proposition 3 we computed the numerical bounds. We measured Section 3.4's constraint shape on a
+prototype against zkFOL 0.7.0. Appendix A maps each claim to its evidence.
+
+**What zkFOL Plus implements.** zkFOL Plus (https://github.com/Modulus-zkFOL/zkFOL-Plus) builds on
+version 0.7.0 of zkFOL, the compiler by Jeremy Ornelas and Murdoch J. Gabbay. As of 23 December 2026
+it implements the constraint shape of Section 3.4, (a) with (b), and proves statements in that shape
+over prime fields (Route B, Section 4) and over a binary field (Route C, Section 5). Route B runs on
+Plonky3 over Goldilocks or KoalaBear, on Stwo over Mersenne31 and on halo2 over the scalar field of
+the curve Pallas. Route C runs on Binius64, on 64-bit words over the field of 2^128 elements. Both
+routes use clause selectors, one per branch. The tower conjunction of Theorem 7 and the packed and
+challenge forms of Section 2.4 are not implemented. Each statement gives a bound for every column,
+and before the verifier reads a proof it recomputes from the statement that no constraint can wrap
+around (Sections 4.1 and 5). Zinc+, which proves over the integers (Route A, Section 3), remains the
+default prover and takes the single constraint of Section 3.3. Section 7 says what is left open.
 
 ### 1.4 Organisation
 
@@ -104,10 +117,14 @@ glossary of Zinc+ and zkFOL terms, and Appendix E implementation notes for zkFOL
 brackets for its univariate semantics), ⟨φ⟩ is the enriched polynomial of Integer SNARKs Figure 2,
 whose value at a row is [φ], and V(φ) is the value of any other encoding. "Figure 2 verbatim" means
 ⟨φ⟩ used unchanged as the constraint. "Integer SNARKs" is Gabbay and Mendelsohn's draft of 29
-September 2026, "2024/954" is ePrint 2024/954, and "the fol-zinc draft" is their June 2026 conference
-draft. zkFOL is version 0.7.0 (738a0a3) and Zinc+ is the commit it pins (ad21f9e). Every measured
-figure carries the tag of the environment it ran in (P, L, Z, M-bench or M-zkfol), defined in
-Appendix A; figures quoted from papers are the papers' own.
+September 2026 (`paper/fol-zinc.pdf` in the zkFOL Plus repository), and "2024/954" is ePrint
+2024/954. zkFOL is version 0.7.0 as it stands at commit 738a0a3 of that repository, which emits the
+constraints of the release and already has this project's contracts and settings for Zinc+. zkFOL
+Plus is the repository's main branch on 23 December 2026 (b89b597). Zinc+ is the commit that both
+pin, ad21f9e in this project's fork of it (https://github.com/Modulus-zkFOL/zinc-plus).
+Every measured figure carries the tag of the environment it ran in (P, L, Z, M-bench or M-zkfol),
+defined in Appendix A; figures from the repository's README carry its date, and figures quoted from
+papers are the papers' own.
 
 ## 2. What the integer semantics needs from a field
 
@@ -178,7 +195,7 @@ An exact conjunction therefore uses one of five resources:
 - **Randomness**: the form Z[φ] + Z′[φ′] of 2024/954 Remark 6.1.1(1), which is exact as a polynomial
   identity with one challenge per AND-nesting level used as powers,
 
-  $$V(\varphi_1\wedge\dots\wedge\varphi_k)=\textstyle\sum_{j=1}^{k}\Lambda_d^{\,j-1}V(\varphi_j),$$
+  $$V(\varphi_1\wedge\dots\wedge\varphi_k)=\textstyle\sum_{j=1}^{k}\Lambda_d^{j-1}V(\varphi_j),$$
 
   with error D_Z/|K| over the challenge field K, D_Z being the total degree in the challenges
   (Appendix C.9). One challenge shared across levels is unsound (Section 4.4).
@@ -277,7 +294,7 @@ for top-level conjuncts: UAIR constraints contain no challenge symbols.
 some row other than the last a constraint's value (its numerator, for rational cells) is an integer
 R ≠ 0 with |R| < 2^h, then for q uniform among λ-bit primes
 
-$$\Pr_q[\,q\mid R\,]\le\frac{\lfloor h/(\lambda-1)\rfloor}{P_\lambda},\qquad P_\lambda\approx\frac{2^{\lambda-1}}{\lambda\ln 2};$$
+$$\Pr_q[q\mid R]\le\frac{\lfloor h/(\lambda-1)\rfloor}{P_\lambda},\qquad P_\lambda\approx\frac{2^{\lambda-1}}{\lambda\ln 2};$$
 
 when q does not divide R, the ideal check accepts with probability at most μ/q, the later steps add
 terms of order dμ/q, and the commitment adds its proximity error. Here P_λ is the number of λ-bit
@@ -291,11 +308,11 @@ primes and d the largest constraint degree. For a 510-bit R the first term, the 
 `docs/limber-2026-1635-sound-row.md:36`; we have not read the extraction theorem of the Zinc+
 paper). Word lookups on int columns make cells integral (Zinc+ `README.md:52`). So does booleanity
 on binary or declared bit columns once q > 2H, for cells of height at most H, which we argue and
-have checked by computer (Appendix C.3). Integer SNARKs assumes integer witnesses (lines 431 to 434
-and 775 to 777). Its Figure 2 stays exact over Q, since squares are non-negative and Q has no zero
-divisors, so Proposition 3 gives a Q-valued model whose looked-up and Boolean cells are natural. It
-gives an N-model, as in Integer SNARKs Theorem 19, when every cell that φ reads is forced in this
-way, or when every Q-model of the statement yields an N-model.
+have checked by computer (Appendix C.3). Integer SNARKs assumes integer witnesses (the paragraph
+after Remark 10, and the proof of Lemma 30). Its Figure 2 stays exact over Q, since squares are
+non-negative and Q has no zero divisors, so Proposition 3 gives a Q-valued model whose looked-up and
+Boolean cells are natural. It gives an N-model, as in Integer SNARKs Theorem 19, when every cell
+that φ reads is forced in this way, or when every Q-model of the statement yields an N-model.
 
 *Degree and error.* The worst-case error over false traces grows with the constraint's magnitude,
 which in bits is about the degree times the cell width, so a lower degree also lowers this worst
@@ -357,18 +374,22 @@ at one of three tiers (i64, 768-bit, 7040-bit). A cell's 32 coefficients do not 
 checked by computer that a constraint of degree 64 proves and verifies, and that forged traces are
 refused at every degree we tried.
 
-After version 0.7.0, zkFOL's main branch also states a pointer's bounds a row back, address-bit
-booleanity included (pull request #1, commit 1fe76b5), so that they hold on the cube's last row,
-where the UAIR's constraints are not required (Appendix D). None of the statements that zkFOL
-currently emits reads that row's address bits or read result, so no current proof changes meaning
-(commit 1fe76b5); pointer statements grow at an unchanged degree. We measured the pointer statement
-of Table 2 on 0.7.0, before this change.
+Since version 0.7.0, zkFOL Plus has made three main changes to what is emitted. First, it also
+states a pointer's bounds a row back, address-bit booleanity included (pull request #1, commit
+1fe76b5), so that they hold on the cube's last row, where the UAIR's constraints are not required
+(Appendix D). No statement emitted at that commit read that row's address bits or read result, so no
+proof changed meaning (commit 1fe76b5); pointer statements grow at an unchanged degree. We measured
+the pointer statement of Table 2 on 0.7.0, before this change. Second, a natural has up to 62 bits
+where it had 32 (commit 4b3ec1a). For Zinc+ its limbs have 8 to 13 bits, and it has up to 55 bits
+from 512 steps on and up to 52 from 2,048. Third, the emitter writes either the single constraint of
+this section, for Zinc+, or the shape of Section 3.4, for the provers over a field (Section 1.3).
 
 ### 3.4 A constraint shape and its soundness
 
 We propose a constraint shape, defined by (a) and (b), to replace zkFOL's single constraint at the
-i64 cell tier. We also consider two options, (c) as an addition to that shape and (d) as an
-alternative to (b). Section 3.5 measures four combinations of (a) to (d).
+i64 cell tier. zkFOL Plus emits it for its provers over a field, and Zinc+ still takes the single
+constraint (Section 1.3). We also consider two options, (c) as an addition to that shape and (d) as
+an alternative to (b). Section 3.5 measures four combinations of (a) to (d).
 
 (a) **One constraint per top-level conjunct**, unsquared where nothing sums it: t = u becomes t − u,
 a disjunction is the product of its branches, and a conjunction under a disjunction keeps Figure 2's
@@ -550,13 +571,25 @@ matched integer validity at every tested prime above the bound, and a decider en
 auxiliary witness agreed on 49,680 cases.
 
 Theorem 6 covers Figure 1 syntax. The UAIR that zkFOL emits adds index pins, limb spellings, slack
-rows and plain-mode reads, and each needs the same treatment: zkFOL's 32-bit natural needs p > 2^33
-once guards are counted, and its 64-bit mod comparisons need p > 2^65. The AIR also range-checks
-every main cell, which zkFOL currently does only for natural cells.
+rows and plain-mode reads, and each needs the same treatment: the 32-bit natural of version 0.7.0
+needs p > 2^33 once guards are counted, and its 64-bit mod comparisons need p > 2^65. The AIR also
+range-checks every main cell, which version 0.7.0 does only for natural cells.
+
+*In zkFOL Plus.* The provers over a field apply these conditions to the constraints as they are
+emitted. The statement gives the public columns in full and bounds every other one, to a number of
+bits or to the whole field. Before it reads a proof, the verifier recomputes from the statement
+alone that every factor of every constraint stays strictly between −p and p, by interval arithmetic
+over these bounds, and it refuses the statement otherwise (`check` in
+`native/zkfol_field/src/bounds.rs`). That is (C3), with a width for each column. For (C1) every cell
+is a number below p, for (C2) a trace has at most 2^20 rows, and for (C4) a range check is a bound
+on a cell, or an equation with a slack cell that has one. Comparisons take numbers of up to 62 bits
+over Goldilocks and Pallas and up to 30 bits over KoalaBear and Mersenne31. We have not written out
+the proof of Theorem 6 for the constructs outside Figure 1.
 
 The protocol error is a sum of Schwartz-Zippel terms over a challenge field of about 2^128 elements
 (Appendix C.9). LogUp is exact iff N < p, with N the number of looked-up entries in one LogUp
-identity, counted with multiplicity over its batched columns (not the table size).
+identity, counted with multiplicity over its batched columns (not the table size). In zkFOL Plus the
+two verifiers that use LogUp, Plonky3's and Stwo's, check that N < p.
 
 ### 4.2 Fields
 
@@ -605,7 +638,9 @@ above the bound by the no-wraparound lemma, the step of Theorem 6's proof sketch
 We also checked the following failures by computer. LogUp at N = p accepts p copies of a value
 outside the table. With l ≥ p the index column aliases. One challenge shared across AND-levels
 accepts ((a ∧ b) ∨ c) ∧ d at (0, 1, 1, p − 1). Finally, zkFOL's forged remainder (Section 2.2)
-passes over BabyBear and Mersenne31 but not over Goldilocks.
+passes the polynomial and limb checks of version 0.7.0 when they are taken modulo BabyBear or
+Mersenne31, but not modulo Goldilocks. With the column bounds of Section 4.1, the verifiers of zkFOL
+Plus refuse such remainders over every field they use, KoalaBear and Mersenne31 included.
 
 ## 5. Route C: binary fields
 
@@ -614,7 +649,7 @@ This section compiles the logic to binary fields, for backends in the style of B
 **Theorem 7 (tower conjunction).** In the Wiedemann tower T_0 = F_2,
 T_{i+1} = T_i[X_i]/(X_i² + X_{i−1}X_i + 1) with X_{−1} = 1, and with atom values in T_L, set
 
-$$V(\varphi\wedge\psi)=V(\varphi)+X_h\,V(\psi)\in T_{h+1},\qquad V(\varphi\vee\psi)=V(\varphi)\cdot V(\psi),$$
+$$V(\varphi\wedge\psi)=V(\varphi)+X_h V(\psi)\in T_{h+1},\qquad V(\varphi\vee\psi)=V(\varphi)\cdot V(\psi),$$
 
 where h is the larger level of the two operands, at which the product is also taken. Then
 V(φ)(x) = 0 iff x ⊨ φ, with no witness and no randomness.
@@ -627,8 +662,9 @@ The level rule matters: we checked by computer that using the left operand's gen
 accepts a ∧ (b ∧ c) at (1, X_0, 1).
 
 In the tower basis a + X_h·b concatenates bit strings, so conjunction is free and disjunction
-multiplies in the larger field. A k-way disjunction of m-atom conjunctions is then m equations of
-degree k over T_L (CNF needs m^k), and the field doubles per conjunction nested under a disjunction.
+multiplies in the larger field. A k-way disjunction of m-atom conjunctions, nested evenly, is then m
+equations of degree k over T_L, with m rounded up to a power of 2 (CNF needs m^k), and the field
+doubles per conjunction nested under a disjunction.
 A finite field has no transcendental element to serve as the indeterminate of 2024/954 Remark 6.1.1,
 but the tower supplies an algebraic one at every level. A random r ∈ GF(2^128) in its place gives
 the random form, with error at most D_Z(φ)/|K| per row, a bound that we checked by computer over
@@ -665,9 +701,23 @@ z3, with every auxiliary word free, agreed on 440 of 440 instances.
 integer arithmetic dearer (each + costs W committed bits, and each × costs O(W²) bits or a GKR
 exponentiation). Binius64's own guidance prices XOR, NOT, rotations and constants as negligible,
 AND, OR and select at one constraint, addition and comparison at one to two, and multiplication at
-roughly 4 or 5. We argue that for zkFOL's integer recurrences this route costs more than Route A,
-and that it pays off for bitwise statements such as hashes. Appendix C.6 gives the costs per
-construct.
+roughly 4 or 5. On the register recurrence this route costs less to prove than Route A, and more
+than Route B with Stwo or Plonky3: at 8,192 rows zkFOL Plus takes 180 ms with Binius64, against
+1,634 ms with Zinc+ on the single constraint and 73 to 108 ms with Stwo and Plonky3, all without
+privacy. Checking the proof takes 99 ms, against 41 ms with Zinc+. These figures are from the
+repository's README, taken on 23 December 2026 on the kind of machine that Appendix A describes; the
+2,062.1 ms of Table 1 is version 0.7.0's. We argue that the route pays off most for bitwise
+statements such as hashes. Appendix C.6 gives the costs per construct.
+
+*In zkFOL Plus.* The Binius64 prover implements this route with W = 64 and the selector form of
+conjunction, on the same split statement as the provers of Route B. The tower and random forms are
+not implemented. Its verifier makes the check of Section 4.1 with 2^64 in place of p, which is the
+first condition of (H_W) with a width for each column. A range check is again a bound on a cell, or
+an equation with a slack cell that has one, so no signed comparator is needed. A product of words
+can be 0 modulo 2^64 when neither factor is, so the circuit asks that some factor of each constraint
+is 0 (`native/zkfol_binius/src/rules.rs`), and Theorem 5 then applies over the integers. A sum takes
+one carry word, a product is schoolbook, and a column of zeros and ones takes one bit a row.
+Multisets and pointer reads go through a permutation network in place of grand products.
 
 ## 6. Related work
 
@@ -710,11 +760,15 @@ one inverse witness.
 The results above suggest the following directions. Appendix E collects the details that concern
 only zkFOL's implementation.
 
-**The constraint shape at the i64 tier.** At the i64 tier, the split with clause selectors and no
-booleanity could replace the shape zkFOL emits today. With one selector column per branch (Section
+**The constraint shape at the i64 tier.** In zkFOL Plus the provers over a field take the split with
+clause selectors (Section 1.3). At Zinc+'s i64 tier the same shape, with no booleanity, could
+replace the single constraint that Zinc+ still takes. With one selector column per branch (Section
 3.5), we measured 0.48x to 0.57x of the baseline's prove time on the 1,024- to 8,192-row recurrence
 and 0.70x to 0.85x on the 16- and 128-row recurrences, with proofs 4% to 15% larger over the
-i64-tier statements of Table 2 (env P). The prototype exists as a patch (Appendix A).
+i64-tier statements of Table 2 (env P). The baseline is version 0.7.0. zkFOL Plus has since cut
+Zinc+'s prove time on the longest of these with the single constraint as well (see the repository's
+CHANGELOG), so the ratios would have to be measured again. The change that the shape needs in the
+bridge to Zinc+ exists as a patch (Appendix A).
 
 **The shape by cell tier.** We favour, provisionally, selectors at the i64 tier and the split alone
 at the 768-bit and 7040-bit tiers. Table 2 supports this at the i64 and 7040-bit tiers; at the
@@ -748,14 +802,20 @@ brute-forced on small parameters, so a Lean or Coq proof would replace the argum
 
 **Witness generation for long traces.** Longer traces need witness generation beyond its present
 limit. AL, zkFOL's witness generator, exceeded its 256M-word heap at 16,000 iterations of the
-register recurrence, which caps the trace lengths that can be benchmarked (we did not keep the log
-of that run).
+register recurrence, which caps the traces that zkFOL derives for itself (we did not keep the log of
+that run). In zkFOL Plus, Plonky3 and Stwo take longer ones, up to 2^20 rows over Goldilocks
+(README, 23 December 2026).
 
-**Backends for Routes B and C.** The theorems and parameters of both routes cover Integer SNARKs
-Figure 1 syntax, and either route could be carried to a specific backend. zkFOL's extra constructs
-and its 64-bit comparisons (p > 2^65) still need the same treatment. It follows from Section 4 that,
-among the common small fields, only Goldilocks hosts zkFOL's 32-bit naturals with a field-native
-encoding.
+**Backends for Routes B and C.** zkFOL Plus has provers for both routes (Section 1.3). Four things
+remain open. First, the theorems of both routes cover Integer SNARKs Figure 1 syntax: the verifiers
+check the bounds of zkFOL's extra constructs as well (Section 4.1), and the proofs have still to be
+written out for them. Second, it follows from Section 4 that, among the common small fields, only
+Goldilocks hosts 32-bit naturals with a field-native encoding. Over KoalaBear and Mersenne31 zkFOL
+Plus compares numbers of up to 30 bits, and wider ones need the limbs and carries of Section 4.2.
+Third, on these routes the tower conjunction of Theorem 7 and the packed and challenge forms of
+Section 2.4 remain to be built and measured against selectors; we measured the packed form only on
+Zinc+ (Section 3.5). Fourth, Binius64 has a form that hides the witness, which zkFOL Plus does not
+use yet, so its proofs over the binary field are not private.
 
 **Bitwise term formers.** Our measurements and arguments favour binary_poly words only together with
 bitwise term formers (XOR, AND, rotations on words), where Zinc+'s SHA-256 gadgets apply. This
@@ -778,22 +838,20 @@ configuration.
 6. How does Proposition 3 compare with the Zinc+ paper's own rational-extraction theorem, which we
    were not able to read?
 7. How do composed reads on long traces, traces of 2^16 rows and more, and zkFOL statements at the
-   768-bit tier perform, and would linear constraints in an (X − a) ideal (equal to "= 0" on int
-   cells) reach Zinc+'s MLE-first lane for linear constraints? We have not yet measured any of
-   these.
+   768-bit tier perform on Zinc+, and would linear constraints in an (X − a) ideal (equal to "= 0"
+   on int cells) reach Zinc+'s MLE-first lane for linear constraints? We have not yet measured any
+   of these.
 8. Do computer checks confirm Theorems 6 and 8 on a judgement with reify and a range check with a
    negative constant?
 
 ---
 
----
-
 ## Appendix A. Experimental setup and evidence
 
-**Environments.** We ran all timings on one shared KVM guest: Intel Xeon @ 2.30 GHz (family 6, model
-167), 4 vCPUs, one thread per core, AVX-512, 15.7 GiB RAM, Ubuntu 24.04.5, Linux 6.18.44. Other jobs
-ran at the same time, so absolute times are upper bounds and ratios within one run are the figures
-to compare.
+**Environments.** We ran all timings that carry a tag on one shared KVM guest: Intel Xeon @ 2.30 GHz
+(family 6, model 167), 4 vCPUs, one thread per core, AVX-512, 15.7 GiB RAM, Ubuntu 24.04.5, Linux
+6.18.44. Other jobs ran at the same time, so absolute times are upper bounds and ratios within one
+run are the figures to compare.
 
 | tag | what | software and settings | load (1-minute average) |
 |---|---|---|---|
@@ -809,9 +867,10 @@ P13 `[:split, :selectors]`, S+sel+bits = P123 `[:split, :bits, :selectors]` and 
 `[:split, :packed]`. The statement names are `fib_regs_89`, `fib_doubled_mod_10000`, `regs_mod_1000`
 (sweep: `regs_mod_4000`, `regs_mod_8000`), `sudoku_9x9`, `hopped_64` and `fib_doubled_10000`.
 
-**Evidence.** Paths that follow "Zinc+" or "zkFOL" are in those repositories, with Zinc+ lines at
-ad21f9e and zkFOL lines at 0.7.0 (738a0a3) unless marked. All other paths are relative to our
-working files (scripts, logs and the prototype patch), which are available from the zkFOL
+**Evidence.** Paths that follow "Zinc+" are in this project's fork of it (Section 1.5) at ad21f9e.
+Paths that follow "zkFOL" are in the zkFOL Plus repository at 738a0a3 (version 0.7.0), and paths
+that follow "zkFOL Plus" are there at b89b597, unless marked. All other paths are relative to our
+working files (scripts, logs and the prototype patch), which are available from the zkFOL Plus
 maintainers on request. In the table below, E marks a claim we checked by computation or
 measurement, S a claim we read in a source, and A a claim we argue in this paper.
 
@@ -820,7 +879,7 @@ measurement, S a claim we read in a source, and A a claim we argue in this paper
 | Zinc+ draws q after the commitments; zkFOL pins none | S | Zinc+ `protocol/src/prover.rs:344-411`, `protocol/src/fixed_prime.rs:12-19`; zkFOL `native/zkfol_zinc_plus/src/config.rs:58-67` | |
 | challenge order; per-constraint claims; fold | S | `stage2/referee/REPORT.md` ER3 (Zinc+ `piop/src/ideal_check.rs`, `piop/src/combined_poly_resolver.rs:339`, `protocol/src/verifier.rs:521-544`) | |
 | prime-divisor bounds 2^−118.5 / 2^−182.9 / 2^−246.5; three squares vanish mod the secp256k1 prime | E | `zincplus-map/scripts/check_projecting_prime.py`, `zincplus-map/logs/check_projecting_prime.log`; `stage2/referee/logs/r5_numbers.log` | |
-| rational cells, integral under Word lookups; the extractor's height bound; integer witnesses assumed | S | Zinc+ `README.md:52`, Zinc+ `docs/limber-2026-1635-sound-row.md:36`; Integer SNARKs lines 431-434, 775-777 | |
+| rational cells, integral under Word lookups; the extractor's height bound; integer witnesses assumed | S | Zinc+ `README.md:52`, Zinc+ `docs/limber-2026-1635-sound-row.md:36`; Integer SNARKs, the paragraph after Remark 10 and the proof of Lemma 30 | |
 | booleanity forces integral cells once q > 2H (Appendix C.3) | A, E | `stage2/referee/logs/r5_numbers.log` | |
 | 0 of 210,000 projection trials vanish (150 false tables × 35 statement-encoding pairs × 20 primes × 2 sizes); coefficient-sum bounds 2^194 / 2^97 / 2^66 | E | `stage2/lab/logs/p1_zinc_path.log` | |
 | mkQ = evaluation at 2; (X − 2) membership iff validity | A, E | `theory-binary/scripts/check_4_evalat2.py`, `theory-binary/out/run_all.log`; `stage2/lab/logs/p0_reference.log` (444,849 tables, 10,500 rows) | |
@@ -836,7 +895,16 @@ measurement, S a claim we read in a source, and A a claim we argue in this paper
 | squares must stay under sums (cells (2, 2, 0)) | E | `stage2/lab/logs/p4_adversarial.log` | |
 | what zkFOL emits | S | zkFOL `lib/zkfol/ast.ex:169-204`, `lib/zkfol/uair.ex:58-60, 137-192, 281-308`, `lib/zkfol/phi.ex:139-174`, `lib/zkfol/uair/composed.ex:89-142`, `native/zkfol_zinc_plus/src/runtime.rs:147-150, 201-238`, `config.rs:131-137` | |
 | 0.7.0 refuses a program with more than one root | S | zkFOL `native/zkfol_zinc_plus/src/runtime.rs:235-237` | |
-| zkFOL main, after 0.7.0, also states a pointer's bounds a row back | S | zkFOL commit 1fe76b5 (`lib/zkfol/uair/composed.ex`), merged as 42bcecf (pull request #1) | |
+| zkFOL Plus also states a pointer's bounds a row back | S | zkFOL Plus commit 1fe76b5 (`lib/zkfol/uair/composed.ex`), merged as 42bcecf (pull request #1) | |
+| in zkFOL Plus a natural has up to 62 bits, and fewer for Zinc+ from 512 steps on | S, E | zkFOL Plus `lib/zkfol/uair.ex:66-72, 510-513` (commit 4b3ec1a); `a_natural_has_the_bits_of_a_cell` in `lib/examples/e_uair.ex` | |
+| zkFOL Plus emits (a) with (b) of Section 3.4 for provers over a field, one selector per branch; Zinc+ takes the single constraint | S, E | zkFOL Plus `lib/zkfol/uair/split.ex:63-88`, `lib/zkfol/uair.ex:859-875`, `lib/zkfol/zinc_plus.ex:94`; `lib/examples/e_split.ex` | |
+| the provers of zkFOL Plus for Routes B and C, and their fields | S, E | zkFOL Plus `lib/zkfol/field_prover.ex:70-75`, `native/zkfol_field/src/statement.rs:39-97`; `lib/examples/e_field_prover.ex` | |
+| comparisons of up to 62 bits, or 30 over KoalaBear and Mersenne31; traces of at most 2^20 rows; the hiding form of Binius64 is not used | S | zkFOL Plus `lib/zkfol/uair.ex:66-67`, `native/zkfol_field/src/bounds.rs:216-220`, `native/zkfol_field/src/spec.rs:26-28`, `native/zkfol_binius/src/lib.rs:19-20` | |
+| before it reads a proof, the verifier recomputes that no factor of a constraint reaches p, or 2^64 on Binius64 | S, E | zkFOL Plus `native/zkfol_field/src/bounds.rs:68-101`, called at `native/zkfol_field/src/statement.rs:204`; `bounds_that_let_a_constraint_wrap_are_refused_with_a_valid_proof` in `native/zkfol_plonky3/src/tests.rs` | |
+| the Plonky3 and Stwo verifiers check N < p for LogUp | S | Plonky3 `batch-stark/src/verifier/mod.rs:605` at 0d80373; zkFOL Plus `native/zkfol_stwo/src/security.rs:66-72` | |
+| the verifiers of zkFOL Plus refuse forged remainders over every field | E | zkFOL Plus `native/zkfol_field/tests/support/fixtures/forged`; `the_verifier_refuses_every_forged_trace` in each prover's `src/tests.rs` | |
+| the Binius64 circuit: selectors, sums modulo 2^64, some factor of each constraint 0, a permutation network | S, E | zkFOL Plus `native/zkfol_binius/src/rules.rs`, `circuit.rs`, `network.rs` and `tests.rs` | |
+| times of zkFOL Plus's provers on the 8,192-row recurrence; the longest traces; Zinc+'s shorter prove time on the single constraint | E | zkFOL Plus `README.org` and `CHANGELOG.org`, 23 December 2026 | |
 | baseline mode against 0.7.0: same op count, columns, degree and proof size in bytes on four statements; 234 of 234 tests | E | `stage2/prototype/logs-probe-baseline.txt` against `logs-probe-shapes2.txt`; `logs-suite-baseline.txt` | P |
 | the prototype gives each branch its own selector (k columns per k-way disjunction: 3, 4 and 11 on the register recurrences, the 7040-bit statement and Sudoku) | S, E | `stage2/prototype/prototype-elixir.patch` (`branched/3`); `stage2/prototype/logs-bench-main3.txt` (column counts) | P |
 | Tables 1 and 2; the timing model | E, A | `stage2/prototype/table-sweep.md`, `table-main.md`, `table-model.md`, `bench-main*.csv`, `bench-sweep.csv`; scripts `stage2/prototype/scripts/bench.exs`, `stmts.exs` | P |
@@ -861,7 +929,8 @@ measurement, S a claim we read in a source, and A a claim we argue in this paper
 ## Appendix B. Bibliography
 
 We verified the entries below against primary records (`stage2/bib/REPORT.md` in our working files),
-except the one marked partly verified.
+except the one marked partly verified and the provers of zkFOL Plus, which are as its crates pin
+them.
 
 *The zkFOL papers*
 - M. J. Gabbay. Arithmetisation of computation via polynomial semantics for first-order logic.
@@ -901,6 +970,10 @@ except the one marked partly verified.
 *Prime-field practice, lookups, sumcheck*
 - Plonky3, https://github.com/Plonky3/Plonky3 at commit 0d80373 (2026-10-26); Stwo,
   https://github.com/starkware-libs/stwo at commit d5a6afa (2026-11-30).
+- The provers of zkFOL Plus, as its crates pin them (`native/*/Cargo.toml`): Plonky3 at 0d80373;
+  Stwo, https://github.com/starkware-libs/proving at commit 27d1eff (2026-12-20); halo2,
+  https://github.com/zcash/halo2 as halo2_proofs 0.4.2; Binius64,
+  https://github.com/binius-zk/binius64 at commit 487127b (2026-11-20).
 - U. Haböck. Multivariate lookups based on logarithmic derivatives. ePrint 2022/1530.
 - S. Papini, U. Haböck. Improving logarithmic derivative lookups using GKR. ePrint 2023/1284.
 - A. Gabizon, Z. J. Williamson. plookup: A simplified polynomial protocol for lookup tables. ePrint
@@ -1040,7 +1113,7 @@ expand.
 31-bit primes), m the number of constraints, μ = ⌈log2 l⌉, d the largest constraint degree and n_ptr
 the number of pointer rows. We argue that the protocol error satisfies
 
-$$\varepsilon\le\frac{D_Z(\varphi)}{|K|}+\frac{m-1}{|K|}+\frac{\mu}{|K|}+\frac{\mu(d+1)}{|K|}+\sum\varepsilon_{\mathrm{LogUp}}+\frac{n_{\mathrm{ptr}}\,l}{|K|}+\varepsilon_{\mathrm{PCS}},$$
+$$\varepsilon\le\frac{D_Z(\varphi)}{|K|}+\frac{m-1}{|K|}+\frac{\mu}{|K|}+\frac{\mu(d+1)}{|K|}+\sum\varepsilon_{\mathrm{LogUp}}+\frac{n_{\mathrm{ptr}} l}{|K|}+\varepsilon_{\mathrm{PCS}},$$
 
 where D_Z(φ) is the total degree of the predicate in the conjunction challenges (0 for the selector,
 bit and norm forms) and ε_LogUp ≤ 2(N + |T|)/|K| + ε_GKR per instance, valid only when N < p. Here N
@@ -1148,31 +1221,38 @@ This appendix explains the Zinc+ and zkFOL terms used in the paper.
   logarithmic length; the kernel equations have degree 2 before squaring.
 - **Slack, quotient and remainder cells**: the natural-number cells that spell a guard (a > b as
   a = b + 1 + s with s natural) and mod (e = m·q + r with r < m, q and r natural).
-- **Limb spelling**: a natural (0 ≤ t < 2^32) written as four 8-bit limbs under Word(8) lookups,
-  plus the constraint that recombines them.
+- **Limb spelling**: a natural written as limbs under Word lookups, plus the constraint that
+  recombines them. In version 0.7.0 a natural is 0 ≤ t < 2^32, in four 8-bit limbs. In zkFOL Plus
+  it has up to 62 bits, and its limbs for Zinc+ have 8 to 13 bits (Section 3.3).
 - **Index pins**: the backend has no row index, so X is a committed column beside a column of ones,
   held in place by four constraints (degree 4 once squared and summed into the Figure 2 polynomial).
 - **Plain and Composed reads**: a UAIR with no pointer read is Plain, its reads being shifts, ties
   to fixed cells, or reads aimed at an address and spelled with committed columns; a UAIR with
   pointer reads C_iC_j(X) is Composed, and hands them to Zinc+'s pointer query, with address bits
-  kept Boolean by (b² − b)² inside the polynomial (on zkFOL's main branch also a row back; Section
-  3.3).
+  kept Boolean by (b² − b)² inside the polynomial (in zkFOL Plus also a row back; Section 3.3).
 - **GT and the GT face**: Glamorous Toolkit, the live environment that displays zkFOL's statements;
   the face (zkFOL `lib/zkfol/face.ex`) shapes a statement's rows for those views.
 
 ## Appendix E. Implementation notes for zkFOL
 
-These notes concern zkFOL's implementation of the constraint shape of Section 3.4. The compiler now
-emits it when asked, as `Zkfol.Uair.Split`, and its Plonky3 prover takes it.
+These notes concern the implementation of the constraint shape of Section 3.4. zkFOL Plus emits (a)
+with (b) as `Zkfol.Uair.Split`, when `Zkfol.Uair.emit/5` is asked for `:split`, and its four provers
+over a field take it: Plonky3, Stwo, halo2 and Binius64. Zinc+ takes the single constraint.
 
-**Wire format and verifiers.** The split with clause selectors, without booleanity, needs no
-wire-format change. Verifiers must run the multi-root interpreter, however, since zkFOL 0.7.0
-refuses a program that leaves more than one root (zkFOL
-`native/zkfol_zinc_plus/src/runtime.rs:235-237`).
+**Wire format and verifiers.** The split with clause selectors needed no change to the statement
+bytes (`ZKFS`, version 2), in which a program may leave several roots, each a constraint. For a
+prover over a field those bytes are wrapped in a second format (`ZKFP`, version 1), which adds the
+prover, the field, the security level, whether the proof is private, and a bound for each column
+(`native/zkfol_field/src/statement.rs`). The bridge to Zinc+ still refuses a program that leaves
+more than one root (`native/zkfol_zinc_plus/src/runtime.rs:235-237`). There the split needs
+verifiers that run the multi-root interpreter, and every statement would get new bytes and with
+them a new digest.
 
 **Examples and views.** It would be better for examples that assert exact shapes (degree 4, 107 ops,
 6 and 11 columns) to assert relations. The Glamorous Toolkit (GT) face shows the selector rows as s1,
 s2 and so on.
 
-**Statement versions.** A statement-version policy is an open design decision for zkFOL, and it has
-to be settled before protocol bit columns are carried. The prototype's version 3 is a sketch.
+**Statement versions.** For Zinc+ a statement-version policy is an open design decision, and it has
+to be settled before protocol bit columns are carried. The prototype's version 3 is a sketch. For a
+prover over a field, a bound of one bit already marks a Boolean column, and the verifier holds it to
+0 or 1 on every row.

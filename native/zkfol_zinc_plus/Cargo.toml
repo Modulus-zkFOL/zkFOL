@@ -24,7 +24,8 @@ zinc-primality = { git = "https://github.com/Modulus-zkFOL/zinc-plus.git", rev =
 zip-plus = { git = "https://github.com/Modulus-zkFOL/zinc-plus.git", rev = "ad21f9e" }
 
 [features]
-# simd stays off: binary-poly widening wants avx512, absent on this CPU.
+# simd stays off: on x86-64 its binary-poly widening needs AVX-512, which a default build does not
+# turn on.
 default = ["parallel"]
 parallel = ["zinc-protocol/parallel", "zip-plus/parallel"]
 simd = ["zinc-protocol/simd", "zip-plus/simd"]

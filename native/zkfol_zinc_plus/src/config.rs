@@ -10,7 +10,9 @@
 //! combination-ring types; binary columns keep i64 codewords at every
 //! width, since bits never hold big values.
 //!
-//! At the `55bf115` pin the type called `MillerRabin` runs Baillie-PSW, a
+//! The pin is `ad21f9e`, three commits past `55bf115`. None of the three
+//! changes what this file records at `55bf115`, so those notes hold for it.
+//! There the type called `MillerRabin` runs Baillie-PSW, a
 //! base-2 Miller-Rabin round and then a strong Lucas test. Its own doc says
 //! the name is historical and why one round was not enough for a prime the
 //! prover can steer.

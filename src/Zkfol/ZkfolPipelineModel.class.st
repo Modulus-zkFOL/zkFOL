@@ -241,7 +241,7 @@ ZkfolPipelineModel >> stageNodes [
 { #category : 'accessing' }
 ZkfolPipelineModel >> stageSpawner: aBlock [
 	"The block answering stage k's state, 0 the source: fixture summaries
-	 or a live Log.stage re-run over the bridge."
+	 or a live Zkfol.Log.Run.stage re-run over the bridge."
 	stageSpawner := aBlock
 ]
 

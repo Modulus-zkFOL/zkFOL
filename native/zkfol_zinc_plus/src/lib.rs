@@ -163,9 +163,10 @@ fn prove_fol(
     Ok(id)
 }
 
-/// The prover thread: the spec's only writer, one verdict at a time,
-/// each sent to its statement's caller. Nothing may kill the thread;
-/// queued statements are still owed their verdicts.
+/// The prover thread: one verdict at a time, each sent to its statement's
+/// caller. It writes the spec for each, and so does `zkfol_verify`, so both
+/// take the lock `WRITING` first. Nothing may kill the thread; queued
+/// statements are still owed their verdicts.
 fn prover(queue: Receiver<Job>) {
     for job in queue {
         // The caller is owed a verdict even if handling the job panics

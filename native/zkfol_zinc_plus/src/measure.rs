@@ -91,12 +91,12 @@ fn proof_size_and_latency() {
 
 /// Sweep the Zip+ commitment aspect ratio at a fixed trace.
 ///
-/// The pinned setup commits every polynomial as a single row of `poly_size`,
-/// so the proof carries a `combined_row` of `poly_size` wide-integer entries:
-/// linear in trace length. Splitting the same coefficients into
-/// `poly_size / row_len` rows shortens that vector and lengthens the
-/// `NUM_COLUMN_OPENINGS` column openings instead. This measures where the
-/// two meet.
+/// A polynomial committed as a single row of `poly_size` makes the proof carry
+/// a `combined_row` of `poly_size` wide-integer entries, linear in trace length.
+/// Splitting the same coefficients into `poly_size / row_len` rows shortens that
+/// vector and lengthens the `NUM_COLUMN_OPENINGS` column openings instead. This
+/// measures where the two meet, which is the shape that `balanced_row_len` in
+/// `config.rs` picks by default.
 #[test]
 fn aspect_ratio_sweep() {
     println!();

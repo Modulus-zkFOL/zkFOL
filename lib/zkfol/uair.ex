@@ -1,5 +1,9 @@
 defmodule Zkfol.Uair do
-  @moduledoc "I am the UAIR of a statement: Figure 2 over committed columns."
+  @moduledoc """
+  I am the UAIR of a statement: its witness as committed columns, and the constraints over
+  them. For Zinc+ those are Figure 2's one polynomial, and for a prover over a field one
+  constraint per conjunct, with a selector per branch.
+  """
 
   use TypedStruct
 

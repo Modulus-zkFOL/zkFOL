@@ -345,7 +345,7 @@ ZkfolUairGrid >> numVars [
 
 { #category : 'cost' }
 ZkfolUairGrid >> pcs [
-	"The pinned code's parameters as the backend reported them, nil when
+	"The parameters of Zinc+'s code as its NIF reported them, nil when
 	 it reported none. A view that needs them says so rather than
 	 quoting numbers of its own."
 	^ payload at: #pcs ifAbsent: [ nil ]

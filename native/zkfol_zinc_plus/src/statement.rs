@@ -283,8 +283,9 @@ fn verified(statement: &[u8], proof: &[u8]) -> bool {
 ///
 /// A plain C ABI rather than a JNI signature, so it binds from JNA without a shim
 /// and from JNI with a three line one, and so it is callable from anything else
-/// that can dial a shared object. `docs/verifier-boundary.md` section 2 has the
-/// reasoning for the boundary; this is the surface that reasoning was about.
+/// that can dial a shared object. Section 2 of `docs/verifier-boundary.md` in the
+/// modulus-node repository has the reasoning for the boundary; this is the surface
+/// that reasoning was about.
 ///
 /// Neither buffer is retained past the call and neither is written to. `0` is the
 /// answer to a null pointer as well as to a bad proof, because a node's only

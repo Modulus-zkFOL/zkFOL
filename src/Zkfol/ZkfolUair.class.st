@@ -17,8 +17,10 @@ ZkfolUair class >> elixirClass [
 
 { #category : 'views' }
 ZkfolUair >> gtCommitmentFor: aView [
-	"What the commitment does to a committed column, built and rendered
-	 image-side from the grid and the code's own parameters."
+	"What Zinc+'s commitment does to a committed column, built and
+	 rendered image-side from the grid and the parameters of Zinc+'s
+	 code. The field provers commit in their own ways, so for a run on
+	 one of them this still shows Zinc+'s commitment."
 	<gtView>
 	<gtBeamView>
 	^ self forward: aView title: 'Commitment' priority: 8 view: #gtCommitmentFor:
@@ -26,9 +28,10 @@ ZkfolUair >> gtCommitmentFor: aView [
 
 { #category : 'views' }
 ZkfolUair >> gtCostFor: aView [
-	"The emitted statement's proof cost, built and rendered image-side
-	 from the grid I already fetched. First of my views: it is the whole
-	 grid with the cost read off it, and it pans to fit."
+	"What the emitted statement costs to prove on Zinc+, built and
+	 rendered image-side from the grid I already fetched. First of my
+	 views: it is the whole grid with the cost read off it, and it pans
+	 to fit."
 	<gtView>
 	<gtBeamView>
 	^ self forward: aView title: 'Cost' priority: 7 view: #gtCostFor:
@@ -54,7 +57,8 @@ ZkfolUair >> gtPointerGridFor: aView [
 
 { #category : 'views' }
 ZkfolUair >> gtTotalsFor: aView [
-	"Every cost in one table, the fold and the commitment together."
+	"Every cost on Zinc+ in one table, the fold and the commitment
+	 together."
 	<gtView>
 	<gtBeamView>
 	^ self forward: aView title: 'Totals' priority: 10 view: #gtTotalsFor:

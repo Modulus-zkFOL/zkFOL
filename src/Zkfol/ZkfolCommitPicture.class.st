@@ -48,7 +48,10 @@ ZkfolCommitPicture >> arrowLabelled: aStringOrNil [
 
 { #category : 'rendering' }
 ZkfolCommitPicture >> asElement [
-	"What the commitment does to one committed column, drawn down the
+	"What Zinc+'s commitment does to one committed column, drawn as one
+	 row of the whole cube, which is its shape on a short trace. On a long
+	 one the prover splits a column into shorter rows, and the combined
+	 row and the tree are smaller than drawn. The stages stand down the
 	 page because every one of these is long: the column's own cells,
 	 the length the code makes of them, the tree the columns hang under,
 	 and what a draw takes out of it, each step an arrow saying what it

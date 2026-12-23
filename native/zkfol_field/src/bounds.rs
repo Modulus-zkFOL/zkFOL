@@ -1,9 +1,11 @@
-//! Bounds: what keeps a statement's integer meaning in a prime field.
+//! Bounds: what keeps a statement's integer meaning in a field.
 //!
 //! A field prover's statement gives every column a [`Bound`]. [`check`] decides, from the
 //! program and the bounds alone, that no constraint can hold modulo `p` without holding over
 //! the integers. That is Cond(p) of `analysis/FINITE_FIELDS.md`, Theorem 6, with a width for
-//! each column:
+//! each column. On the binary field `p` is `2^64`, the words that prover computes with, and no
+//! prime: there a product can vanish where no factor does, so that prover asks of a root that
+//! one of its factors vanishes. These are the conditions:
 //!
 //! - (C1) every cell is a number below `p`, and every element of the field names one such.
 //!   So a shift, a tie, a read or a multiset, which only compare cells, compares integers;
@@ -38,7 +40,7 @@
 //! witness, for fewer committed columns. A Word column gets no more limbs of
 //! [`Spec::limb_bits`] bits than its largest cell fills. A column that a constraint narrows
 //! gets what its largest cell needs, and then back all that it had, or the rest of its last
-//! limb.
+//! limb. On the binary field a column of zeros and ones is Boolean, which takes a bit a cell.
 //!
 //! The trace's length and the public columns are in the spec, and are public with it.
 
@@ -126,6 +128,11 @@ pub fn plan(spec: &Spec, witness: &[Vec<i64>], options: &Options) -> Result<Vec<
         }
     }
     if !private {
+        if field == Field::Binary {
+            // On words a Boolean column takes the least room of all, 64 cells to a word.
+            let single = bits.iter_mut().zip(&needs).filter(|(_, &needs)| needs == 1);
+            single.for_each(|(bits, _)| *bits = 1);
+        }
         for &Lookup { column, .. } in &spec.lookups {
             let limbs = needs[column].next_multiple_of(spec.limb_bits());
             bits[column] = bits[column].min(limbs);

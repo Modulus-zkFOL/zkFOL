@@ -1,9 +1,9 @@
-//! What every prime-field prover of zkFOL shares: the statement, its bounds, its meaning.
+//! What every field prover of zkFOL shares: the statement, its bounds, its meaning.
 //!
 //! zkFOL compiles a judgement to polynomial constraints over the integers. A field prover
-//! checks them modulo a prime `p`, and that keeps the integer meaning only while every cell
-//! is bounded and no constraint can wrap around `p` (Cond(p) and Theorem 6 of
-//! `analysis/FINITE_FIELDS.md`). So a field prover's statement is the compiler's statement
+//! checks them modulo a prime `p`, or on a binary field modulo `2^64`, the words it proves
+//! over. That keeps the integer meaning only while every cell is bounded and no constraint can
+//! wrap around `p` (Cond(p) and Theorem 6 of `analysis/FINITE_FIELDS.md`). So a field prover's statement is the compiler's statement
 //! plus one bound per column, and its verifier recomputes from those two alone that nothing
 //! can wrap before it looks at a proof.
 //!

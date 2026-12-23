@@ -10,6 +10,12 @@
   asked. It takes traces of up to 8,192 rows, or 256 where a rule reads a
   list. They build where ~config :zkfol, stwo: true, halo2: true~ asks for
   them.
+- ~prover: :binius~ proves a statement with Binius64 over a binary field,
+  on words of 64 bits, at 100 proven bits of security or more. A column of
+  zeros and ones takes a bit a row, and a rule on such columns alone is
+  checked 64 rows at once. It is the fastest prover on a contract's rule,
+  takes traces of up to 16,384 rows and has no private proofs. It builds
+  where ~config :zkfol, binius: true~ asks for it.
 - ~Zkfol.verify/2~ checks a field proof from its two byte strings and says
   what it establishes.
 - ~Zkfol.Uair.emit/5~ takes the shape of the constraints: ~:summed~, the

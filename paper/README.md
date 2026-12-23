@@ -32,10 +32,10 @@ system Zinc takes, which gives a SNARK for first-order logic over the integers.
 ## What zkFOL Plus adds
 
 zkFOL implements the logic of *Integer SNARKs for First-Order Logic* and proves it over whole numbers
-with Zinc+, the successor of Zinc. That is still the default in zkFOL Plus, which goes further:
+with Zinc+, the successor of Zinc. zkFOL Plus keeps that prover and goes further:
 
 - **Prime and binary fields.** The same logic also proves over a finite field: a prime field with
-  Plonky3, Stwo or halo2, or a binary field with Binius64.
+  Plonky3, which is the default, or with Stwo or halo2, and a binary field with Binius64.
 - **A second constraint shape.** For Zinc+ a rule becomes one polynomial. For a field it becomes one
   constraint for each part joined by "and", with a selector for each branch of an "or". Section 3.4
   of the zkFOL Plus paper describes it.

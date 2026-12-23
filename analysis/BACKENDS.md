@@ -7,9 +7,9 @@ Goldilocks or KoalaBear, with Stwo and halo2 as backups. It has also added Biniu
 set aside, to prove over a binary field. Their crates are in `native/`. All four take the P13 shape,
 which the compiler calls `:split`, with every column's bound in the statement, and prove at 100 bits
 of security or more. Plonky3 and halo2 hide the numbers in the witness when asked, and the bounds of
-such a proof come from the program and not from the witness, as Section 4.1 asks. Zinc+ is still the
-default, and the only prover the Modulus testnet uses. The [README](../README.org) has the timings
-of the provers in this repository.*
+such a proof come from the program and not from the witness, as Section 4.1 asks. Plonky3 is now the
+default, and Zinc+ is the only prover the Modulus testnet uses. The [README](../README.org) has the
+timings of the provers in this repository.*
 
 *What follows is the study as it was made on 21 December 2026, on its own prototypes. Passages that
 say "since the study" were added on 23 December 2026, and no measured figure was changed.*

@@ -2,8 +2,9 @@
 
 zkFOL Plus builds on zkFOL, the Elixir compiler for the logic of *Integer SNARKs for First-Order
 Logic* (Gabbay and Mendelsohn, in `paper/`). It arithmetises a statement to a uniform AIR and
-proves it through Zinc+, or over a field through Plonky3, Stwo, halo2 or Binius64. A single Elixir
-application drives every prover **in-process via Rustler NIFs** (not an external runner).
+proves it over a field through Plonky3, Stwo, halo2 or Binius64, or over the integers through
+Zinc+. A single Elixir application drives every prover **in-process via Rustler NIFs** (not an
+external runner).
 
 ## Conventions (source of truth — read them)
 
@@ -64,7 +65,7 @@ the pipeline. The modules:
 - `Zkfol.Uair`: `emit/5` translates a Solved statement to constraints over committed columns, in
   one of two shapes: `:summed`, the one polynomial of Figure 2, which Zinc+ proves, or `:split`,
   one constraint per conjunct with a selector per branch (`Uair.Split`), which a prover over a
-  field takes. `Zkfol.Prover` picks the shape for the prover asked for, Zinc+ unless told
+  field takes. `Zkfol.Prover` picks the shape for the prover asked for, Plonky3 unless told
   otherwise. Mode is a sum: `Uair.Plain | Composed`
   (`Composed` = Section 4 lowering for unscheduled pointers; its reads prove
   natively on Zinc+'s pointer query).

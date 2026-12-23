@@ -2,7 +2,7 @@
 
 *What zkFOL's logic needs from a field*
 
-Modulus zkFOL. Technical report, 20 December 2026; revised 22 December 2026.
+Modulus zkFOL. Technical paper, 20 December 2026; revised 22 December 2026.
 
 ## Abstract
 

@@ -1,18 +1,24 @@
-# Candidates to replace Zinc+ under zkFOL: backends measured on real statements
+# zkFOL Plus - Zinc+, Plonky3, Stwo and halo2 Measured on Real Statements
 
 Backend study, 21 December 2026
 
-*Since this study, Plonky3 has joined the repository as a second prover
-(`native/zkfol_plonky3`), over Goldilocks and KoalaBear, in the P13 shape, with every column's bound
-in the statement. A private proof's bounds come from the program and not from the witness, as
-Section 4.1 asks. Zinc+ is still the default, and the testnet still uses it. What follows is the
-study as it was made, on its own prototype.*
+*Since this study, zkFOL Plus has added the provers recommended here, beside Zinc+: Plonky3 over
+Goldilocks or KoalaBear, with Stwo and halo2 as backups. It has also added Binius64, which Section 6
+set aside, to prove over a binary field. Their crates are in `native/`. All four take the P13 shape,
+which the compiler calls `:split`, with every column's bound in the statement, and prove at 100 bits
+of security or more. Plonky3 and halo2 hide the numbers in the witness when asked, and the bounds of
+such a proof come from the program and not from the witness, as Section 4.1 asks. Zinc+ is still the
+default, and the only prover the Modulus testnet uses. The [README](../README.org) has the timings
+of the provers in this repository.*
+
+*What follows is the study as it was made on 21 December 2026, on its own prototypes. Passages that
+say "since the study" were added on 23 December 2026, and no measured figure was changed.*
 
 This study asks which maintained provers could carry zkFOL at Zinc+'s speed or better, soundly, and
 ideally with zero knowledge. It ran nine real zkFOL statements, from 8 to 8,192 rows, on Plonky3,
 Stwo and halo2 beside Zinc+ on one machine, aimed 765 forged proofs at them, and ends in a
-recommendation. Nothing has been adopted yet: zkFOL, and the Modulus testnet with it, still proves
-on Zinc+, without zero knowledge.
+recommendation. When it was made, zkFOL and the Modulus testnet proved on Zinc+ alone, without zero
+knowledge.
 
 **Conventions.** Labels: [E] executed in this study, [S] read in a source (file and line at a named
 commit, or a URL with its fetch date), [A] argued here. Every measured figure carries an environment
@@ -26,11 +32,12 @@ is the finite-field study that preceded this one, [FINITE_FIELDS.md](FINITE_FIEL
 folder. **P13** is the stage-2 shape (one constraint per top-level conjunct, plus clause selector
 columns); **B** is zkFOL 0.7.0's emission (one constraint, the whole Figure 2 polynomial of Gabbay
 and Mendelsohn's *Integer SNARKs for First-Order Logic*). zkFOL files are cited by their path in
-this repository at a named commit, and files of Plonky3, Stwo and halo2 at the commit or release
-named. Everything else the study produced (benchmark logs, the prototype and survey reports, the
-port layer, the review checks) is cited as **working files**: the study's working files, available
-from the zkFOL maintainers on request. "The survey" is the study's survey report among them. Proof
-sizes are in kB of 1,000 bytes. The glossary is Appendix C.
+this repository, now called zkFOL Plus, at a named commit, and "zkFOL main" is its main branch.
+Files of Plonky3, Stwo and halo2 are cited at the commit or release named. Everything else the study
+produced (benchmark logs, the prototype and survey reports, the port layer, the review checks) is
+cited as **working files**: the study's working files, available from the zkFOL Plus maintainers on
+request. "The survey" is the study's survey report among them. Proof sizes are in kB of 1,000 bytes.
+The glossary is Appendix C.
 
 ---
 
@@ -39,13 +46,13 @@ sizes are in kB of 1,000 bytes. The glossary is Appendix C.
 In short: Plonky3 and Stwo prove zkFOL's longest real statement 4x to 20x faster than Zinc+ on four
 threads at the proven settings recommended here, privacy included (1.7x to 14x per core, Section
 2.4), and refused every forgery we built. Plonky3 adds zero knowledge inside the same prover, so the
-study recommends it to replace Zinc+. Two preconditions come first: zkFOL would need to emit the
-stage-2 P13 shape, and where private proofs travel on chain is an open design decision for the
-project, because one private Plonky3 proof on Goldilocks at proven settings, for a 1,024- to
-8,192-row statement, is 413 to 532 kB: far past the 65,535-byte input field, it would travel in the
-block's proofs section, which holds three of the largest (Section 2.8). halo2, a slower third
-backend with proofs of 6 to 29 kB, is the measured way to carry private proofs inline, about 50 to
-a block.
+study recommends it to replace Zinc+. Two preconditions come first. One has been met since the
+study: zkFOL Plus emits the stage-2 P13 shape for its field provers (Section 5.1). The other is
+where private proofs travel on chain, which is still an open design decision for the project,
+because one private Plonky3 proof on Goldilocks at proven settings, for a 1,024- to 8,192-row
+statement, is 413 to 532 kB: far past the 65,535-byte input field, it would travel in the block's
+proofs section, which holds three of the largest (Section 2.8). halo2, a slower third backend with
+proofs of 6 to 29 kB, is the measured way to carry private proofs inline, about 50 to a block.
 
 **Recommended: Plonky3 in place of Zinc+, on the Goldilocks field by default.** [E, env Q; S; A]
 - **Fast.** On P13 `regs_mod_8000` (8,192 rows) at 100 proven bits it proves in 68 ms on four
@@ -56,12 +63,12 @@ a block.
   969 ms, 1.7x to 1.8x [E, env R]. Plan capacity on the per-core figures. On 8- to 128-row
   statements, private and at proven settings, it takes 26 to 44 ms on four threads, the band Zinc+
   occupies without privacy (24 to 40 ms). It verifies in 3 to 7 ms against Zinc+'s 26 ms.
-- **Covers today's statements once zkFOL emits P13.** Goldilocks proves all nine statements in the
-  stage-2 P13 shape (Section 5.1 item 1; the stage-2 patch exists, in the working files); on zkFOL
-  0.7.0's B emission it holds six of nine, and on B with privacy it is slower than Zinc+ per core
-  (Section 2.6). KoalaBear is 1.5x to 2x faster again on P13 but holds seven of the nine P13
-  statements without new limb arithmetic, and only on traces below about 2^15 rows with privacy
-  (Section 3.4).
+- **Covers all nine statements in the P13 shape**, which zkFOL Plus has emitted for its field provers
+  since the study (Section 5.1 item 1). Goldilocks proves every one of them there. On zkFOL 0.7.0's B
+  emission it holds six of nine, and on B with privacy it is slower than Zinc+ per core (Section
+  2.6). KoalaBear is 1.5x to 2x faster again on P13 but holds seven of the nine P13 statements
+  without new limb arithmetic. With the study's adapter it keeps 100 proven bits only on traces below
+  about 2^15 rows with privacy, and the prover in this repository goes further (Section 3.4).
 - **Private on demand**, inside the same prover. Plonky3 calls its hiding statistical and leaves the
   composition argument to the caller; that argument is ours to write (Section 4).
 - **Sound in every test**: the verifier refused 147 of 147 applicable forgeries, with zero knowledge
@@ -107,7 +114,8 @@ derivations [E, env Q; A].
 **Make the backend replaceable.** The shared port layer (statement loader, program evaluator, field
 planner, integer reference checker, mutation suite) carried three unlike backends with one semantics
 and identical verdicts [E]. As zkFOL's backend boundary it turns the next backend change into an
-adapter of 1,400 to 2,400 lines rather than a rewrite.
+adapter of 1,400 to 2,400 lines rather than a rewrite. Since the study, this repository has such a
+layer, `native/zkfol_field`, which its four field provers share.
 
 **Where proofs live on chain comes first; private Plonky3 as the default depends on it.** This is an
 open design decision for the project. Zinc+'s raw proofs already exceed the inline field; zkFOL
@@ -126,10 +134,10 @@ measured deflate of STARK proofs into the input field (not measured; the node no
 proof at what its cost model can pay for [S: `PROOF_SIZE.md` 2d]). Without privacy, Goldilocks
 proofs at proven settings are 237 to 316 kB.
 
-| use | backend | field | zero knowledge | prove ms at 8,192 rows, 4 threads (Zinc+: 898) | proof kB (Zinc+: 356) |
+| recommended use | backend | field | zero knowledge | prove ms at 8,192 rows, 4 threads (Zinc+: 898) | proof kB (Zinc+: 356) |
 |---|---|---|---|---|---|
 | default prover | Plonky3 | Goldilocks | optional | 68 off, 224 on | 316 off, 524 on (largest 532) |
-| fastest, cells fit 31 bits, traces below about 2^15 rows with privacy | Plonky3 | KoalaBear | optional | 46 off, 125 on | 284 off, 488 on |
+| fastest, cells fit 31 bits, shorter traces (Section 3.4) | Plonky3 | KoalaBear | optional | 46 off, 125 on | 284 off, 488 on |
 | hedge, non-private speed | Stwo | Mersenne31 | blinding mode, not proven | 72 (37 at conjectured settings) | 249 (165) |
 | private proofs on chain | halo2 (zcash) | Pallas | always | 4,911 | 9.7 |
 
@@ -138,10 +146,11 @@ halo2 at about 127 bits (discrete log). On one thread (Table 3, default settings
 924 ms, Plonky3 Goldilocks 204 ms off and 527 ms on (537 ms on at proven settings [E, env R]),
 KoalaBear 79 and 267 ms, Stwo 66 ms and halo2 12.1 s.
 
-**What it would take** [A, Section 5]: Plonky3 on Goldilocks, about 7 to 14 engineer-weeks plus an
-external review; the halo2 lane for private proofs on chain, 2 to 3 engineer-months plus an audit of
-its circuit layer; Stwo kept warm, days; Stwo promoted, 2 to 4 engineer-months plus 1 to 2 for limb
-arithmetic and proven zero knowledge.
+**What it would take** [A, Section 5], estimated before any of it was built: Plonky3 on Goldilocks,
+about 7 to 14 engineer-weeks plus an external review; the halo2 lane for private proofs on chain, 2
+to 3 engineer-months plus an audit of its circuit layer; Stwo kept warm, days; Stwo promoted, 2 to 4
+engineer-months plus 1 to 2 for limb arithmetic and proven zero knowledge. Section 5.1 says what has
+been built since.
 
 ---
 
@@ -178,11 +187,11 @@ Security settings are of different kinds (Section 3.4). "Proven" means 100 bits 
 "Conj." differs by backend. On Plonky3 it is the random-words conjecture that ePrint 2025/2010
 proposes in its Section 1.5: unproven, and the paper advises proven bounds for deployment [S:
 `uni-stark/src/security.rs:388-392`, `security/src/fri.rs:117-136` at `0d80373`]. On Stwo
-(`conj100`) it is the capacity-style formula pow + log_blowup x queries [S: `crates/stwo/src/core/
-fri.rs:118-120` at `27d1eff`], which rests on the up-to-capacity conjecture that 2025/2010 showed
-false in general, and which StarkWare itself now discounts (it rates its own 117-formula-bit
-setting at about 96 bits). Zinc+'s 100 bits count only the column-opening term: 100 openings at
-inverse rate 8 under the 1.5 Johnson bound, with the other terms not computed [S: zkFOL
+(`conj100`) it is the capacity-style formula pow + log_blowup x queries [S:
+`crates/stwo/src/core/fri.rs:118-120` at `27d1eff`], which rests on the up-to-capacity conjecture
+that 2025/2010 showed false in general, and which StarkWare itself now discounts (it rates its own
+117-formula-bit setting at about 96 bits). Zinc+'s 100 bits count only the column-opening term: 100
+openings at inverse rate 8 under the 1.5 Johnson bound, with the other terms not computed [S: zkFOL
 `native/zkfol_zinc_plus/src/config.rs:68-78` at `738a0a3`]. Zinc+'s 100 and the STARKs' proven 100
 are therefore not the same quantity. Compare on the proven rows.
 
@@ -403,7 +412,9 @@ Traces beyond 8,192 rows; dedicated (unshared) hardware; Modulus contract spends
 compression of candidate proofs; Plonky3 on Mersenne31 (circle PCS); Plonky3 with tables shared
 across several AIRs; OpenVM's STARK backend, UltraHonk, any zkVM and any wrap (not built); the
 candidates behind a Rustler NIF or behind the node's C entry point; zero-knowledge distinguishing
-tests on any backend; one-thread runs of the small statements; verifier memory.
+tests on any backend; one-thread runs of the small statements; verifier memory. Since the study, the
+provers in this repository have been timed through their NIFs, on the 8,192-row benchmark and on a
+contract-sized rule, and run on traces of up to 1,048,576 rows ([README](../README.org)).
 
 ---
 
@@ -424,7 +435,7 @@ this for each (statement, field) pair [E, port-layer plans, working files]:
   root is one atom of 52 to 250 bits on most statements, so B ports to 254-bit fields, to Goldilocks
   only for `regs_mod`, `hopped_64` (both narrowed) and `sudoku_9x9`, and to the 31-bit fields only
   for `sudoku_9x9` [E].
-- zkFOL spells a 32-bit natural as four 8-bit limbs, and in a 31-bit field that spelling can hold a
+- zkFOL 0.7.0 spells a 32-bit natural as four 8-bit limbs, which in a 31-bit field can hold a
   value of p or more. Two traps follow. The forged remainder (r + 7,919, q - 1) needs a slack cell
   that is negative over Z and wraps in F_p; Rule W's 13-bit range check on the slack column (C1)
   refuses it, and so does the narrowed top limb of the slack's own spelling. The congruent spelling
@@ -529,6 +540,12 @@ bits rest on discrete log instead. The way past the ceiling is a larger challeng
 with them. The adapter must also fail closed when `p3-security` cannot meet the target: at blowup 8
 with privacy, KoalaBear's cap is 99.77 bits, yet the adapter proved anyway, with 1,000 queries and
 2.3 MB proofs that verified [E, env R: review logs, working files].
+
+Since the study, the Plonky3 prover in this repository refuses a statement that cannot reach the
+security asked for, which is 100 proven bits at the least. It also does 10 bits of proof of work
+before the batched openings, where the study's adapter did none, and that raises the ceiling: on the
+benchmark's recursion it proves KoalaBear traces of up to 262,144 rows at 100 proven bits, and fewer
+in private ([README](../README.org)).
 
 Recommendation [A]: deploy only proven settings on the STARKs. With zero knowledge on they cost
 Plonky3 0.93x to 1.16x prover time where they ran; without it the ratios scatter from 0.6x to 1.7x
@@ -645,13 +662,21 @@ Q].
 
 1. Treat the program, the public columns and the size class as public, and say so in the API [A].
 2. Use Plonky3's hiding path for private derivations, padded to fixed size classes whose minimum is
-   sized from the final query count and extension degree (the adapter does not yet do this at proven
-   security on the 31-bit fields; Section 7) [E, A].
+   sized from the final query count and extension degree (the study's adapter did not do this at
+   proven security on the 31-bit fields; Section 7) [E, A].
 3. Fix every cell bound from zkFOL's types, never from the witness [A].
 4. Write the zero-knowledge argument for the one-AIR composition, and add the shape tests of
    Section 4.3 to CI [A].
 5. Use halo2 where the strongest claim or inline size matters, and a zkVM only for a secret formula
    [A].
+
+Since the study, the provers in this repository have taken up most of this. The README says that the
+statement of a private proof is public, the length of its trace included (item 1). Plonky3 sizes the
+padding from the final query count and the extension degree, on both of its fields (item 2). The
+bounds of a private proof come from the program and the field alone (item 3). With such bounds a
+private proof over Goldilocks no longer takes `power_2p32`, and one with halo2 does. halo2 proves in
+private when asked (item 5). Fixed size classes are still open, and so are the written argument and
+the shape tests of item 4.
 
 ---
 
@@ -660,8 +685,25 @@ Q].
 ### 5.1 Changes, with effort
 
 When this study was made, zkFOL main met item 3 for pointer bounds (Section 3.6), and none of the
-other changes had been made. Effort figures are argued [A] from the three prototype reports
-(Section 9 of each, working files) and assume engineers who know zkFOL.
+other changes had been made. Since the study, zkFOL Plus has made most of them for its field
+provers:
+
+- **Made:** items 2, 3 and 7, and the compiler's part of item 1, in `Zkfol.Uair.Split` and
+  `native/zkfol_field`. The statement of a field proof names the prover, the field, the security and
+  a bound for every column, and then carries the version 2 bytes unchanged. Item 8 is made for
+  Plonky3, Stwo and halo2: each has a crate of its own and pins its own Rust release, beside
+  `native/zkfol_zinc_plus`.
+- **Made another way:** item 4. A natural reaches a field prover as one column with one bound, and
+  the prover cuts it into limbs.
+- **Made in part:** item 10, whose tests run in each prover's crate and whose external review is
+  still to be done, and item 11, as Section 4.5 says.
+- **Not made:** items 5, 6, 9 and 12, and the node's part of item 1. The 31-bit fields refuse the
+  wider values, statements with big integers prove on Zinc+ alone, the Modulus node verifies Zinc+
+  proofs only, and halo2 takes a rule that reads a list on up to 256 rows.
+
+Zinc+ still takes a single constraint, the older shape. The effort figures here and in Section 5.3
+are the study's own, argued [A] from the three prototype reports (Section 9 of each, working files),
+and assume engineers who know zkFOL.
 
 | # | change | why | applies to | effort |
 |---|---|---|---|---|
@@ -716,7 +758,7 @@ other changes had been made. Effort figures are argued [A] from the three protot
 | Stwo kept warm | its adapter in CI against the port layer | days |
 | Stwo promoted | production P13 port; limbs and proven zero knowledge | 2 to 4 engineer-months, plus 1 to 2 engineer-months for limb arithmetic and proven zero knowledge |
 
-### 5.4 Notes for the paper authors
+### 5.4 Notes for the finite-field paper
 
 - Theorem 6's conditions are load-bearing on real provers: drop the planner's added range checks and
   narrowings (C1 and C3) and two independent provers accept exactly the forgeries the reference judge
@@ -740,7 +782,12 @@ other changes had been made. Effort figures are argued [A] from the three protot
 
 ## 6. Candidates considered and set aside
 
-[S, E from the survey, working files; A for the verdicts.] None of these was built or timed here.
+[S, E from the survey, working files; A for the verdicts.] None of these was built or timed for this
+study. Since the study, Binius64 has become one of the provers in this repository
+(`native/zkfol_binius`). It puts multisets and computed reads in order with a permutation network, so
+it needs no LogUp, and it has no private proofs here. Of all the provers here it is the fastest on a
+contract-sized rule, and Plonky3 and Stwo are faster on the 8,192-row benchmark
+([README](../README.org)). The table gives the study's own verdicts.
 
 | candidate | strengths | why not now | revisit when |
 |---|---|---|---|
@@ -769,6 +816,13 @@ study recommends.
 
 ### 7.1 Risks
 
+Since the study, the provers in this repository have settled three of these rows. The bounds of a
+private proof come from the program, so its widths are no longer fitted to the witness. The
+statement of a field proof carries its bounds, and the verifier works out for itself that they are
+enough. Plonky3 closes the adapter gap: it proves the 8- and 16-row statements in private on
+KoalaBear as well. The other rows still apply, with the higher security ceiling that Section 3.4
+gives.
+
 | risk | evidence | mitigation |
 |---|---|---|
 | Plonky3's upstream stays quiet | no commit since 26 Oct 2026 after 454 commits in Sep and Oct; a recursion branch paused its CI "while the design is reviewed"; no public explanation found [E, S] | pin `0d80373`; keep the port thin behind the port layer; keep Stwo's adapter in CI; watch the downstream forks (SP1, OpenVM, Miden); if there is no upstream commit and no 0.9.0 final by a set date (say 31 March 2027), move the default to Stwo and keep privacy on halo2 or budget Stwo masking (Section 1) |
@@ -785,6 +839,14 @@ study recommends.
 | existing locked boxes | version-2 digests carry no bounds [A] | a node policy, an open design decision for the project (Section 5.2) |
 
 ### 7.2 Open questions
+
+Since the study, three of these have been answered for the provers in this repository. Plonky3
+proves over both fields, Goldilocks unless told otherwise, and on KoalaBear it takes longer traces
+than question 2 says (Section 3.4). The bounds of a private proof come from the program and the
+field, in `native/zkfol_field/src/bounds.rs` (question 7). Stwo takes its parameters from a full
+count by proven bounds, LogUp included, in `native/zkfol_stwo/src/security.rs` (question 9). The
+[README](../README.org) has the proof sizes of one contract-sized rule and the longest trace that
+each prover takes, a start on questions 6 and 8.
 
 1. Where will private proofs live: inline in the input (65,535 bytes), in the block's proofs
    section, which already sits outside the 512 KiB limit and holds three of the largest private
@@ -853,7 +915,7 @@ study recommends.
 | proposition versions 1 to 3; the `BlockProofs` section, outside the 512 KiB limit and capped at 2,048,576 bytes; the inflate cap set by the cost model | S | | modulus-node at `3ab2494` (release record of v0.2.0-testnet.2), under `ergo-core/src/main/scala/org/ergoplatform/`: `modulus/BlockProofs.scala:20-27, 78-90`, `network/message/ModifiersSpec.scala:15`, `settings/ValidationRules.scala:239`, `nodeView/state/ErgoStateContext.scala:329`, `modulus/ProofCompression.scala:40-44`, `modulus/ModulusInterpreter.scala:163`; modulus-docs `overview/boxes-predicates-and-proofs.md` |
 | node verifier boundary | S | | zkFOL at `738a0a3`: `native/zkfol_zinc_plus/src/statement.rs:281-319` |
 | statement format version 2 | S | | zkFOL at `738a0a3`: `lib/zkfol/uair/wire.ex:1-60` |
-| Cond(p), Theorem 6, P13 shape, stage-2 next steps | S | P | `FINITE_FIELDS.md` Sections 2.2, 4, 7 |
+| Cond(p), Theorem 6, P13 shape, stage-2 next steps | S | P | `FINITE_FIELDS.md` Sections 2.2, 3.4, 4, 7 |
 
 **Disk use** [E, `du` at 02:11 UTC]: the working files hold 2.1 GB (port 635 MB, bench 467 MB,
 Stwo 303 MB, Plonky3 300 MB, halo2 275 MB, survey 167 MB, dumps 2.6 MB, review 184 kB).
@@ -910,8 +972,10 @@ Stwo 303 MB, Plonky3 300 MB, halo2 275 MB, survey 167 MB, dumps 2.6 MB, review 1
 - **Narrowing**: range-checking the top limb of a natural more tightly so its spelling stays below p.
 - **NIF, Rustler; C entry point**: how zkFOL calls Rust from Elixir; how the node calls the verifier.
 - **Periodic, preprocessed columns**: fixed columns the verifier knows, evaluated or committed.
-- **Port layer, planner, reference checker, Rule W**: the shared crate `zkfol_port`; its per-field
-  port plan; its exact integer checker; its rule fitting range widths to the largest honest cell.
+- **Port layer, planner, reference checker, Rule W**: the study's shared crate `zkfol_port`, among
+  the working files; its per-field port plan; its exact integer checker; its rule fitting range
+  widths to the largest honest cell. Since the study, `native/zkfol_field` does this work in the
+  repository.
 - **Proof field, block cap, proofs section**: the 65,535-byte spending proof field of an Ergo
   input; the 512 KiB limit on a block's transactions; the block section that carries proposition
   version 2's proofs, outside that limit and capped at 2,048,576 bytes.

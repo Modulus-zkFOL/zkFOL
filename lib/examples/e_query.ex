@@ -123,12 +123,17 @@ defmodule Examples.EQuery do
     statement
   end
 
-  @doc "The line at the keyboard: an answer taken is a statement, and the front door proves it."
+  @doc """
+  The line at the keyboard: an answer taken is a statement, and the front door proves it, with
+  Plonky3 where nobody is named.
+  """
   @spec an_answer_compiles() :: Zkfol.Log.Run.t()
   example an_answer_compiles do
     ran = Zkfol.eval!(EUser.fib(), [8, :_], []) |> Query.statement() |> Zkfol.compile()
 
-    assert %Zkfol.Prover.Report{claims: []} = Zkfol.Log.report(Zkfol.Log.snapshot(), ran)
+    assert %Zkfol.Prover.Report{claims: [], backend: "plonky3-" <> _pin} =
+             Zkfol.Log.report(Zkfol.Log.snapshot(), ran)
+
     assert {:ok, %Zkfol.Statement{args: [8, 21]}} = Zkfol.Log.Run.stage(ran, 0)
     ran
   end

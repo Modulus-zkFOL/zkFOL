@@ -9,8 +9,9 @@
   statement and the proof.
 - ~prover: :plonky3~ proves a statement over a prime field, Goldilocks or
   KoalaBear, at 100 proven bits of security or more, and
-  ~prover: {:plonky3, private: true}~ hides the numbers in its witness.
-  Zinc+ stays the default.
+  ~prover: {:plonky3, private: true}~ hides the numbers in its witness. It
+  is the default, and ~prover: :zinc_plus~ names Zinc+. A box is still
+  locked and opened with Zinc+.
 - ~prover: :stwo~ and ~prover: :halo2~ are backups for it. Stwo is the
   fastest on long statements and has no private proofs. halo2 makes the
   smallest proofs, 2 kB for a contract's rule, and hides the witness when
@@ -46,6 +47,11 @@
   the trace at every step, as an equation does. Only a predicate written by
   hand has either.
 ** Breaking changes
+- ~Zkfol.compile/2~, ~Zkfol.emit/2~ and ~Zkfol.Prover.prove/3~ take Plonky3
+  where no prover is named, and it was Zinc+. A statement whose numbers are
+  too large for the field is refused by name, and ~prover: :zinc_plus~ takes
+  it as before. The options ~export:~ and ~timeout:~ are Zinc+'s own, so they
+  need it named.
 - A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
   statement bytes, and so has one that reads a row at a computed position.
   So has one with more than 32 cells named at fixed positions, or more than

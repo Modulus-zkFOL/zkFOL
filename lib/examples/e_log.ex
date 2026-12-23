@@ -63,7 +63,7 @@ defmodule Examples.ELog do
     statement = EUser.fibonacci()
     {:ok, uair} = Zkfol.Uair.emit(Statement.pred(statement), Statement.witness(statement))
     columns = List.update_at(uair.columns, 0, &List.replace_at(&1, 0, -1))
-    args = %Log.Args{statement: statement, entry: :compile, opts: []}
+    args = %Log.Args{statement: statement, entry: :compile, opts: [prover: :zinc_plus]}
     parent = Log.push({:define, :rejected_proof, EUser.plain(), [], args})
     assert {:error, reason} = Prover.prove_uair(%{uair | columns: columns}, basedon: parent)
     assert {:witness_value_negative, %{value: -1}} = reason

@@ -22,11 +22,11 @@ J. Gabbay, and adds:
   the rule the box commits to, and fills in the transaction's facts
   itself.
 - *Prime and binary fields.*  The same logic compiles to a prime field
-  and proves with Plonky3, which is faster on long statements and can
-  keep the witness private.  Stwo and halo2 stand by as backups.  It
-  compiles to a binary field as well and proves there with Binius64,
-  which checks a rule on yes-or-no values 64 steps at a time.  Our
-  [[#research][research]] shows why the meaning carries over to both.
+  and proves there with Plonky3, the default, which is fast on long
+  statements and can keep the witness private.  Stwo and halo2 stand by
+  as backups.  It compiles to a binary field as well and proves there
+  with Binius64, which checks a rule on yes-or-no values 64 steps at a
+  time.  Our [[#research][research]] shows why the meaning carries over to both.
 
 * What works today
 
@@ -35,7 +35,7 @@ J. Gabbay, and adds:
 | Language, solver and compiler   | Working, on zkFOL 0.7.0                                                                                                                                                 |
 | Proving and checking with Zinc+ | Working, and used by the Modulus testnet                                                                                                                                |
 | Contracts                       | Working: ownership, signed boxes and escrow run end to end on the testnet's configuration, and vesting on a local network                                               |
-| Proving with Plonky3            | Working, over the Goldilocks or KoalaBear field at 100 proven bits of security or more.  Not used by the testnet                                                        |
+| Proving with Plonky3            | Working, and the default, over the Goldilocks or KoalaBear field at 100 proven bits of security or more.  Not used by the testnet                                       |
 | Proving with Stwo and halo2     | Working, as backups for Plonky3 at 100 bits of security or more.  They build when your config asks for them.  Not used by the testnet                                   |
 | Proving with Binius64           | Working, over a binary field at 100 proven bits of security or more.  It builds when your config asks for it.  Not used by the testnet                                  |
 | Privacy                         | A Plonky3 or halo2 proof hides the numbers in its witness when asked.  A Zinc+, Stwo or Binius64 proof can reveal part of it, so treat a witness proved there as public |
@@ -119,11 +119,12 @@ stands for, and build the proof:
 
 =contract= holds the commitment the box carries and the rule, facts and
 proof that open it.  The node works out the facts from the transaction
-itself, so nobody can claim a signature that is not there.  A comparison
+itself, so nobody can claim a signature that is not there.  The proof is
+made with Zinc+, which is what the testnet's nodes check.  A comparison
 takes any two facts, up to 2^62 apart, so a rule can weigh whole amounts
-in the smallest unit of a coin.
-=Examples.EContract= has larger contracts, including an escrow and a
-vesting schedule, and the docs explain how to [[https://docs.moduluszk.io/using/box-contracts][put them on the testnet]].
+in the smallest unit of a coin.  =Examples.EContract= has larger
+contracts, including an escrow and a vesting schedule, and the docs
+explain how to [[https://docs.moduluszk.io/using/box-contracts][put them on the testnet]].
 
 ** Run it backwards
 
@@ -190,13 +191,12 @@ column of the picture, read from right to left.
 On the cloud machine described under [[#research][Research]], each of these three
 examples runs from start to checked proof in under a second.
 
-** Prove over a prime field, and in private
+** Prove in private
 
-=compile= proves with Zinc+ over whole numbers unless told otherwise.
-=prover:= names another one, which proves over a field.  Plonky3 is
-the one to reach for first, and it can keep the witness to itself.  This
-opens the time lock above without saying whether the owner signed or the
-height was reached:
+=compile= proves with Plonky3, over a prime field, unless =prover:= names
+another.  Plonky3 can also keep the witness to itself.  This opens the
+time lock above without saying whether the owner signed or the height was
+reached:
 
 #+begin_src elixir
   run =
@@ -214,9 +214,9 @@ height was reached:
 needs.  The statement says what is proved, so take it from someone you
 trust and not from the prover.
 
-=prover: :plonky3= alone takes the defaults: the Goldilocks field, no
-privacy, and 100 bits of security by proven bounds, not conjectured
-ones.  Settings go beside the name, as =private:= does above.
+Without settings Plonky3 takes the Goldilocks field, no privacy, and 100
+bits of security by proven bounds, not conjectured ones.  Settings go
+beside the name, as =private:= does above.
 =field: :koala_bear= names the other field, and =security_bits:= asks for
 more, up to about 110 for this rule and less for long traces.  What a
 field or a level cannot carry is refused, never proved at less.
@@ -273,6 +273,13 @@ On a contract-sized rule it is the fastest prover here, with the
 smallest proofs after halo2: see the table under [[#research][Research]].  It takes
 traces of up to 16,384 rows, and has no private proofs.  It builds when
 your config asks for it, like the backups.
+
+** Prove over whole numbers
+
+A field has room for numbers of a certain size, and a statement that
+needs larger ones is refused there by name.  =prover: :zinc_plus= proves
+over whole numbers instead, so it takes the hundredth Fibonacci number
+too.  It has no private proofs.
 
 * How it works
 

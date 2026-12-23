@@ -187,7 +187,8 @@ defmodule Examples.ESplit do
 
   @doc """
   Zinc+ proves the sum, which is what a box commits to and what `Uair.emit/4` writes unasked. A
-  prover over a field takes the split shape. Each refuses the other's by name.
+  prover over a field takes the split shape. Each refuses the other's by name, and where no
+  prover is named the shape picks its own.
   """
   @spec each_prover_takes_its_own_shape() :: [Refusal.t()]
   example each_prover_takes_its_own_shape do
@@ -198,12 +199,15 @@ defmodule Examples.ESplit do
     assert {:ok, <<_digest::binary-32>>} = Wire.commitment(summed)
 
     refusal = {:shape_not_taken, %{shape: :split, takes: :summed}}
-    assert Prover.prove_uair(split) == {:error, refusal}
-    assert Prover.prove_uair(split, unchecked: true) == {:error, refusal}
+    assert Prover.prove_uair(split, prover: :zinc_plus) == {:error, refusal}
+    assert Prover.prove_uair(split, prover: :zinc_plus, unchecked: true) == {:error, refusal}
     assert Wire.commitment(split) == {:error, refusal}
 
     assert {:error, {:shape_not_taken, %{shape: :summed, takes: :split}} = other} =
-             Wire.payload(summed)
+             Prover.prove_uair(summed, prover: :plonky3)
+
+    assert {:ok, %Prover.Report{backend: "zinc-plus-" <> _pin}, _id} = Prover.prove_uair(summed)
+    assert {:ok, %Prover.Report{backend: "plonky3-" <> _pin}, _id} = Prover.prove_uair(split)
 
     [refusal, other]
   end

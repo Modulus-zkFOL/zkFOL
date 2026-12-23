@@ -283,7 +283,7 @@ defmodule Zkfol.Face do
       {Statement.pred(final), Statement.witness(final), Statement.claims(final)}
 
     {:define, _name, _pipeline, _public, args} = Log.define(ran)
-    shape = args.opts |> Keyword.get(:prover, :zinc_plus) |> Prover.shape()
+    shape = args.opts |> Keyword.fetch!(:prover) |> Prover.shape()
 
     case Uair.emit(pred, witness, claims, nil, shape) do
       {:ok, uair} -> uair

@@ -39,7 +39,7 @@ defmodule Examples.EProgramSpace do
     end
   end
 
-  @doc "What answers lays: the oracle holds it, no forger moves it, and Zinc+ proves it."
+  @doc "What answers lays: the oracle holds it, no forger moves it, and the prover takes it."
   @spec every_program_lays() :: [{String.t(), [Rel.t()], term()}]
   example every_program_lays do
     failing =

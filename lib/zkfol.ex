@@ -32,9 +32,9 @@ defmodule Zkfol do
   @doc """
   I am the whole act: define, run, verdicts, prove, receipt.
 
-  `prover:` is who proves, a `t:Zkfol.Prover.choice/0`: Zinc+ unless it says `:plonky3`,
-  `:stwo`, `:halo2` or `:binius`, or one of them with settings, as `{:plonky3, private: true}`.
-  An option nobody takes is raised before anything runs.
+  `prover:` is who proves, a `t:Zkfol.Prover.choice/0`: Plonky3 unless it says `:halo2`,
+  `:stwo`, `:binius` or `:zinc_plus`. All but the last take settings beside the name, as
+  `{:plonky3, private: true}`. An option nobody takes is raised before anything runs.
   """
   @spec compile(target(), keyword()) :: Log.Run.t()
   def compile(target, opts \\ []), do: taken(target, opts, :compile)
@@ -122,7 +122,8 @@ defmodule Zkfol do
     {pipeline, opts} = Keyword.pop(opts, :pipeline, Pipeline.default())
     {name, opts} = Keyword.pop_lazy(opts, :name, fn -> named(statement) end)
     {public, opts} = Keyword.pop(opts, :public, [])
-    args = %Log.Args{statement: statement, entry: entry, opts: Prover.validate!(opts)}
+    opts = Prover.validate!(opts)
+    args = %Log.Args{statement: statement, entry: entry, opts: opts}
     define = Log.push({:define, name, pipeline, public, args})
 
     outcome = Pipeline.run(pipeline, statement, basedon: define)
@@ -163,7 +164,7 @@ defmodule Zkfol do
 
   @spec emitted(Statement.t(), keyword()) :: {:ok, nil} | {:error, Refusal.t()}
   defp emitted(final, opts) do
-    shape = opts |> Keyword.get(:prover, :zinc_plus) |> Prover.shape()
+    shape = opts |> Keyword.fetch!(:prover) |> Prover.shape()
 
     with {:ok, _uair} <-
            Uair.emit(Statement.pred(final), Statement.witness(final), [], nil, shape),

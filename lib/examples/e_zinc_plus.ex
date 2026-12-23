@@ -15,7 +15,8 @@ defmodule Examples.EZincPlus do
   @spec exported() :: Path.t()
   example exported do
     prefix = Path.join(System.tmp_dir!(), "fibonacci")
-    ran = Zkfol.compile(%Statement{rels: [EUser.fib()], args: [8]}, public: [:r], export: prefix)
+    source = %Statement{rels: [EUser.fib()], args: [8]}
+    ran = Zkfol.compile(source, public: [:r], prover: :zinc_plus, export: prefix)
     assert %Prover.Report{} = Log.report(Log.snapshot(), ran)
 
     binary = Application.app_dir(:zkfol, "priv/native/zkfol_verify")

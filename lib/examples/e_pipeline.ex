@@ -17,14 +17,14 @@ defmodule Examples.EPipeline do
   @spec the_trail_replays_the_act() :: [Log.Event.t()]
   example the_trail_replays_the_act do
     pipeline = %Pipeline{passes: [{Doubling, []}, {Zkfol.Phi, []}]}
-    source = %Statement{rels: [EUser.fib()], args: [100]}
+    source = %Statement{rels: [EUser.fib()], args: [40]}
     ran = Zkfol.compile(source, pipeline: pipeline, name: :doubled_fibonacci, public: [:r, :e])
     trail = Log.thread(Log.snapshot(), ran)
 
     assert %Prover.Report{claims: [{_claim, value}, {"in", 1}, {_position, _walked}]} =
              Log.report(Log.snapshot(), ran)
 
-    assert value == EUser.fib(100)
+    assert value == EUser.fib(40)
 
     assert Enum.find_value(trail, fn
              %Log.Event{body: {:piped, verdicts}} -> verdicts

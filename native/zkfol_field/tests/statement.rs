@@ -6,7 +6,7 @@ use zkfol_field::{
 };
 
 mod support;
-use support::{fixture, fixtures, forged};
+use support::{fixture, fixtures, forged, one_constraint};
 
 const FIELDS: [Field; 2] = [Field::Goldilocks, Field::KoalaBear];
 
@@ -25,27 +25,6 @@ fn plain(field: Field) -> Options {
 /// `spec` wrapped for `field` with `bounds`.
 fn wrapped(spec: &[u8], bounds: &[Bound], field: Field) -> Vec<u8> {
     Statement::write(Prover::Plonky3, &plain(field), bounds, spec)
-}
-
-/// The spec of one constraint over private columns of two rows.
-fn one_constraint(columns: u32, ops: &[Op]) -> Vec<u8> {
-    let mut bytes = b"ZKFS\x02".to_vec();
-    [1, columns, 0].iter().for_each(|n: &u32| bytes.extend(n.to_be_bytes()));
-    bytes.extend([0; 5]);
-    bytes.extend((ops.len() as u32).to_be_bytes());
-    for op in ops {
-        let (op, arg) = match *op {
-            Op::Up(column) => (0, column as i64),
-            Op::Down(shift) => (1, shift as i64),
-            Op::Const(k) => (2, k),
-            Op::Add => (3, 0),
-            Op::Mul => (4, 0),
-        };
-        bytes.push(op);
-        bytes.extend(arg.to_be_bytes());
-    }
-    bytes.extend([0; 20]);
-    bytes
 }
 
 #[test]
@@ -166,7 +145,7 @@ fn private_bounds_say_nothing_of_the_witness() {
             }
         }
     }
-    assert_eq!(held, 12);
+    assert_eq!(held, 14);
 }
 
 /// The plans of the register machine: its seven numbers, the index again, the ones and the
@@ -242,6 +221,13 @@ fn bounds_are_judged_and_not_trusted() {
         let refusal = Err(Refusal::BoundTooWide { column, bits: limit + 1, limit });
         assert_eq!(check(&spec, &bounds, Field::Goldilocks), refusal, "{what}");
     }
+
+    // The widest field has room for bounds longer than any cell, which no prover is given.
+    let spec = Spec::read(&one_constraint(1, &[Op::Const(0)])).unwrap();
+    for bits in 1..=256 {
+        let taken = check(&spec, &[Bound::Bits(bits)], Field::Pallas).is_ok();
+        assert_eq!(taken, bits < 64 || bits == 255, "{bits} bits");
+    }
 }
 
 /// For a constraint that reads every column once the interval is exact, so the verdict has
@@ -250,7 +236,7 @@ fn bounds_are_judged_and_not_trusted() {
 #[test]
 fn a_constraint_is_refused_exactly_when_it_can_wrap() {
     for field in FIELDS {
-        let p = i128::from(field.modulus());
+        let p = field.modulus().as_i128();
         // k * x + y * z + c, with k the largest that keeps k * x under the modulus for an x
         // of 20 bits, and one more, and each of them negated.
         let edge = (p / ((1 << 20) - 1)) as i64;
@@ -287,7 +273,7 @@ fn a_constraint_is_refused_exactly_when_it_can_wrap() {
 /// integers, and so does a cell that can be one.
 #[test]
 fn a_factor_the_field_cannot_tell_from_zero_is_refused() {
-    let p = Field::KoalaBear.modulus() as i64;
+    let p = Field::KoalaBear.modulus().as_i64();
     for (k, taken) in [(1, true), (p - 1, true), (p, false), (-p, false), (2 * p, false)] {
         let spec = one_constraint(1, &[Op::Up(0), Op::Const(k), Op::Mul]);
         let said = Statement::read(&wrapped(&spec, &[Bound::Bits(1)], Field::KoalaBear));
@@ -315,7 +301,8 @@ fn the_tightest_of_a_columns_limits_is_its_bound() {
 /// A true statement whose numbers no field holds is refused for that, and not as false.
 #[test]
 fn a_product_past_every_field_is_not_a_broken_rule() {
-    let product = [Op::Up(0), Op::Up(1), Op::Mul, Op::Up(2), Op::Mul];
+    let cube = [Op::Up(0), Op::Up(1), Op::Mul, Op::Up(2), Op::Mul];
+    let product = [&cube[..], &cube, &[Op::Mul]].concat();
     let less = [Op::Const(-1), Op::Mul, Op::Add];
     let spec = Spec::read(&one_constraint(3, &[&product[..], &product, &less].concat())).unwrap();
     for bits in [42, 43] {
@@ -333,13 +320,13 @@ fn public_cells_are_held_to_the_field_and_their_lookups() {
     let spec = Spec::read(&doubled.spec).unwrap();
     let bounds = plan(&spec, doubled.witness(), &plain(Field::KoalaBear)).unwrap();
     let public = doubled.spec.len() - 3 * 16 * 8;
-    let p = Field::KoalaBear.modulus() as i64;
+    let p = Field::KoalaBear.modulus().as_i64();
     for (value, taken) in [(0, true), (-1, false), (p - 1, true), (p, false)] {
         let mut changed = doubled.spec.clone();
         // The second public column is read by nothing that a large value could wrap.
         changed[public + 8 * 16..][..8].copy_from_slice(&i64::to_be_bytes(value));
         let said = Statement::read(&wrapped(&changed, &bounds, Field::KoalaBear));
-        let most = i128::from(p - 1);
+        let most = (p - 1).into();
         let refusal = Refusal::CellOutOfRange { column: 1, row: 0, value, most };
         assert_eq!(said.err(), (!taken).then_some(refusal));
     }
@@ -369,6 +356,23 @@ fn a_statement_is_all_of_its_bytes() {
     }
 }
 
+/// A statement says of its proof that it hides the witness, so no prover may be named beside
+/// that which cannot. The field has to be one of the prover's as well.
+#[test]
+fn a_statement_claims_only_what_its_prover_has() {
+    let spec = one_constraint(1, &[Op::Up(0)]);
+    for prover in [Prover::Plonky3, Prover::Halo2, Prover::Stwo] {
+        for field in [Field::Goldilocks, Field::KoalaBear, Field::Pallas, Field::Mersenne31] {
+            for private in [false, true] {
+                let options = Options { field, private, ..Options::default() };
+                let bytes = Statement::write(prover, &options, &[Bound::Bits(1)], &spec);
+                let own = prover.fields().contains(&field) && (!private || prover.hides());
+                assert_eq!(Statement::read(&bytes).is_ok(), own, "{prover:?} {options:?}");
+            }
+        }
+    }
+}
+
 /// The header alone can declare a cube of any size, and nothing is reserved for it.
 #[test]
 fn a_header_that_declares_what_it_does_not_carry_is_refused() {
@@ -387,6 +391,27 @@ fn a_header_that_declares_what_it_does_not_carry_is_refused() {
         bytes[at..at + 4].copy_from_slice(&[255; 4]);
         assert!(Spec::read(&bytes).is_err(), "the count at byte {at}");
     }
+}
+
+/// A permuted pair says its sides hold the same values, which sides of two sizes never do. A
+/// prover that compares sums of their powers would not see a zero more on one of them.
+#[test]
+fn a_pair_of_sides_of_two_sizes_is_refused() {
+    let cell = [0u32; 2];
+    let pair = |other: &[[u32; 2]]| {
+        let sides = [&[cell][..], other].map(|side| {
+            let cells = side.iter().flatten().flat_map(|part| part.to_be_bytes());
+            [(side.len() as u32).to_be_bytes().to_vec(), cells.collect()].concat()
+        });
+        // One group over column 0, of one pair, where a spec of one constraint has no group.
+        let group =
+            [&[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1][..], &sides.concat()].concat();
+        let mut bytes = one_constraint(1, &[Op::Up(0)]);
+        bytes.splice(43..47, group);
+        Spec::read(&bytes)
+    };
+    assert!(pair(&[cell]).is_ok());
+    assert!(matches!(pair(&[cell, cell]), Err(Refusal::NotAStatement { .. })));
 }
 
 #[test]

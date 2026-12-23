@@ -1,0 +1,24 @@
+[package]
+name = "zkfol_stwo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+num-traits = "0.2"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+rayon = "1"
+rustler = "0.38"
+# Stwo at one commit, 2.4.0 of 20 December 2026. `parallel` turns Rayon on in all of it.
+stwo = { git = "https://github.com/starkware-libs/proving.git", rev = "27d1eff8e5cb5bc122382062a49d119fbee8e148", features = ["prover", "parallel"] }
+stwo-constraint-framework = { git = "https://github.com/starkware-libs/proving.git", rev = "27d1eff8e5cb5bc122382062a49d119fbee8e148", features = ["prover", "parallel"] }
+zkfol_field = { path = "../zkfol_field", features = ["nif"] }
+
+[dev-dependencies]
+rand = "0.10"
+
+[profile.release]
+opt-level = 3

@@ -9,15 +9,15 @@ defmodule Zkfol.Prover do
   use TypedStruct
 
   alias Zkfol.Ast
+  alias Zkfol.FieldProver
   alias Zkfol.Interpretation
   alias Zkfol.Log
-  alias Zkfol.Plonky3
   alias Zkfol.Refusal
   alias Zkfol.Uair
   alias Zkfol.ZincPlus
 
   @typedoc "Who proves: Zinc+ over the integers, or a field prover and its settings."
-  @type choice :: :zinc_plus | :plonky3 | {:plonky3, [Plonky3.option()]}
+  @type choice :: :zinc_plus | FieldProver.name() | {FieldProver.name(), [FieldProver.option()]}
 
   deffilter Settled, intent: pos_integer() do
     %EventBroker.Event{body: %Zkfol.Log.Event{basedon: ^intent}} -> true
@@ -41,9 +41,9 @@ defmodule Zkfol.Prover do
     # reads it and none of them wants the bytes.
     field(:proof, binary())
     # What a field prover adds: the bytes its verifier reads beside the proof, the field the
-    # proof stands in, its proven security, and whether it hides the witness.
+    # proof stands in, its bits of security, and whether it hides the witness.
     field(:statement, binary(), enforce: false)
-    field(:field, Plonky3.field(), enforce: false)
+    field(:field, FieldProver.field(), enforce: false)
     field(:security_bits, pos_integer(), enforce: false)
     field(:private, boolean(), enforce: false, default: false)
   end
@@ -77,15 +77,12 @@ defmodule Zkfol.Prover do
   def validate!(opts) do
     taken = [:prover, :name, :basedon, :claims, :len]
 
-    case Keyword.get(opts, :prover, :zinc_plus) do
+    case chosen(opts) do
       :zinc_plus ->
         Keyword.validate!(opts, taken ++ [:timeout, :export, :unchecked])
 
-      :plonky3 ->
-        Keyword.validate!(opts, taken)
-
-      {:plonky3, settings} ->
-        Plonky3.settings!(settings)
+      {field_prover, settings} ->
+        FieldProver.settings!(field_prover, settings)
         Keyword.validate!(opts, taken)
     end
   end
@@ -105,10 +102,28 @@ defmodule Zkfol.Prover do
     opts = validate!(opts)
     id = Log.push({:prove_requested, Keyword.get(opts, :name)}, Keyword.get(opts, :basedon))
 
-    case Keyword.get(opts, :prover, :zinc_plus) do
+    case chosen(opts) do
       :zinc_plus -> queued(uair, id, opts)
-      :plonky3 -> answered(Plonky3.prove(uair), id)
-      {:plonky3, settings} -> answered(Plonky3.prove(uair, settings), id)
+      {prover, settings} -> answered(FieldProver.prove(uair, prover, settings), id)
+    end
+  end
+
+  @spec chosen(keyword()) :: :zinc_plus | {FieldProver.name(), [FieldProver.option()]}
+  defp chosen(opts) do
+    case Keyword.get(opts, :prover, :zinc_plus) do
+      :zinc_plus ->
+        :zinc_plus
+
+      prover when is_atom(prover) ->
+        {prover, []}
+
+      {prover, settings} when is_atom(prover) and is_list(settings) ->
+        {prover, settings}
+
+      other ->
+        raise ArgumentError,
+              "prover: is a name, alone or with settings as in {:plonky3, private: true}, " <>
+                "not #{inspect(other)}"
     end
   end
 

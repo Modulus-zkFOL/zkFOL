@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use ethnum::I256;
+
 /// Why a prover would not prove, or a verifier would not accept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -14,7 +16,7 @@ pub enum Refusal {
     /// No parameters prove this statement at the level asked for.
     SecurityOutOfReach { bits: u8, reached: u8 },
     /// A cell is not a number from 0 to `most`, the largest its column may hold.
-    CellOutOfRange { column: usize, row: usize, value: i64, most: i128 },
+    CellOutOfRange { column: usize, row: usize, value: i64, most: I256 },
     /// The bound of a column does not hold its cells to numbers the field tells apart, or
     /// not as tightly as the statement asks.
     BoundTooWide { column: usize, bits: u32, limit: u32 },
@@ -67,10 +69,10 @@ impl fmt::Display for Refusal {
                 write!(f, "{bits} bits of security asked for, at least {least} are required")
             }
             Refusal::SecurityOutOfReach { bits: u8::MAX, reached } => {
-                write!(f, "over 254 proven bits asked for, this statement reaches {reached}")
+                write!(f, "over 254 bits of security asked for, this statement reaches {reached}")
             }
             Refusal::SecurityOutOfReach { bits, reached } => {
-                write!(f, "{bits} proven bits asked for, this statement reaches {reached}")
+                write!(f, "{bits} bits of security asked for, this statement reaches {reached}")
             }
             Refusal::CellOutOfRange { column, row, value, most } => {
                 write!(f, "column {column} row {row} holds {value}, and may hold 0 to {most}")

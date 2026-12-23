@@ -23,23 +23,11 @@ use p3_security::shape::{InstanceShape, StarkAirParams};
 use p3_security::stark::proven_security_report;
 use p3_security::LowDegreeTest;
 use p3_uni_stark::{OpeningShape, Val};
-use zkfol_field::{Refusal, Statement};
+use zkfol_field::layout::Layout;
+use zkfol_field::{limited, Refusal, Statement};
 
 use crate::air::ZkfolAir;
 use crate::config::{Fri, Suite};
-use crate::layout::Layout;
-
-/// The most columns committed. A Boolean one takes a byte to state and half a kilobyte to
-/// check.
-const MOST_COLUMNS: usize = 1 << 14;
-
-/// The most periodic cells computed, 128 MiB of them and as much again to work on. A statement
-/// asks for a whole column of them with a few bytes.
-const MOST_PERIODIC: usize = 1 << 24;
-
-/// The most lookup messages a row sends. Packing them takes time in their square, and their
-/// sum is an expression that nests as deep as there are of them.
-const MOST_MESSAGES: usize = 1 << 12;
 
 /// The fewest rows committed. On fewer the bounds on the low-degree test say too little.
 const LEAST_ROWS: usize = 8;
@@ -83,17 +71,8 @@ where
     }
 
     fn on(statement: &Statement, least: usize) -> Result<Self, Refusal> {
-        let limited = |what, size, limit| match size <= limit {
-            true => Ok(()),
-            false => Err(Refusal::TooLarge { what, size, limit }),
-        };
-        // A column of one byte in the statement is several in the layout.
-        limited("columns", statement.spec.num_cols, MOST_COLUMNS)?;
-        let layout = Layout::new(statement, least);
+        let layout = Layout::new(statement, least)?;
         let height = layout.height;
-        limited("columns", layout.width, MOST_COLUMNS)?;
-        limited("periodic cells", layout.periodic.len() * height, MOST_PERIODIC)?;
-        limited("lookup messages", layout.messages(), MOST_MESSAGES)?;
 
         let hides = usize::from(S::BLINDS > 0);
         let air = ZkfolAir { spec: &statement.spec, layout: &layout };

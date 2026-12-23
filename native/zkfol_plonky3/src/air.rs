@@ -5,9 +5,9 @@ use std::borrow::Cow;
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_lookup::{Count, InteractionBuilder};
-use zkfol_field::{eval, Op, Spec};
-
-use crate::layout::{Down, Held, Layout, Periodic};
+use zkfol_field::layout::{Layout, Periodic};
+use zkfol_field::rules::{state, Bus, Row, Times};
+use zkfol_field::Spec;
 
 #[derive(Clone, Copy)]
 pub struct ZkfolAir<'a> {
@@ -25,7 +25,8 @@ impl<F: Field> BaseAir<F> for ZkfolAir<'_> {
     }
 
     fn periodic_columns(&self) -> Cow<'_, [Vec<F>]> {
-        let column = |periodic: &Periodic| periodic.column(self.spec, self.layout.height);
+        let column =
+            |periodic: &Periodic| periodic.column(self.spec, self.layout.height, F::from_i128);
         self.layout.periodic.iter().map(column).collect()
     }
 
@@ -36,94 +37,85 @@ impl<F: Field> BaseAir<F> for ZkfolAir<'_> {
 
 impl<AB: AirBuilder<F: Field> + InteractionBuilder> Air<AB> for ZkfolAir<'_> {
     fn eval(&self, builder: &mut AB) {
-        let layout = self.layout;
         let main = builder.main();
-        let periodic = builder.periodic_values().to_vec();
-        let cell = |column: usize| -> AB::Expr { main.current_slice()[column].into() };
-        let next = |column: usize| -> AB::Expr { main.next_slice()[column].into() };
-        let known = |column: usize| -> AB::Expr { periodic[column].into() };
-        let power = |bits: u32| AB::Expr::from(AB::F::from_u64(1 << bits));
+        let known = builder.periodic_values().iter().map(|&value| value.into()).collect();
+        let row = &mut AirRow {
+            cells: main.current_slice().iter().map(|&cell| cell.into()).collect(),
+            nexts: main.next_slice().iter().map(|&cell| cell.into()).collect(),
+            known,
+            gate: self.layout.gate,
+            builder,
+        };
+        state(self.spec, self.layout, row);
+    }
+}
 
-        // Every root vanishes on every row of the trace but the last.
-        let roots = eval(self.spec.program.ops(), |op| match op {
-            Op::Up(column) => cell(column),
-            Op::Down(shift) => match layout.downs[shift] {
-                Down::Next(column) => next(column),
-                Down::Copy(column) => cell(column),
-            },
-            Op::Const(k) => AB::Expr::from(AB::F::from_i64(k)),
-            Op::Add | Op::Mul => unreachable!("not a leaf"),
-        });
-        for root in roots {
-            match layout.gate {
-                Some(gate) => builder.assert_zero(known(gate) * root),
-                None => builder.when_transition().assert_zero(root),
-            }
-        }
+/// One row of the trace, as the builder has it.
+struct AirRow<'a, AB: AirBuilder> {
+    cells: Vec<AB::Expr>,
+    nexts: Vec<AB::Expr>,
+    known: Vec<AB::Expr>,
+    /// The rows of the statement's trace but the last, where those are not every row but the last.
+    gate: Option<usize>,
+    builder: &'a mut AB,
+}
 
-        // Every cell is within its bound, on every row.
-        for (column, &cells) in layout.public.iter().enumerate() {
-            builder.assert_eq(cell(column), known(cells));
-        }
-        for &column in &layout.booleans {
-            builder.assert_bool(cell(column));
-        }
-        for table in &layout.tables {
-            let bus = format!("range {}", table.bits);
-            for query in &table.queries {
-                let limbs = query.limbs.iter().map(|&(limb, shift)| cell(limb) * power(shift));
-                let lowest = limbs.fold(cell(query.column), |rest, limb| rest - limb);
-                builder.push_interaction(&bus, [lowest], 1);
-            }
-            let counts = Count::provided(-cell(table.counts));
-            builder.push_interaction(&bus, [known(table.entries)], counts);
-        }
+impl<AB: AirBuilder<F: Field> + InteractionBuilder> AirRow<'_, AB> {
+    fn push(&mut self, bus: Bus, message: Vec<AB::Expr>, count: Count<AB::Expr>) {
+        self.builder.push_interaction(&format!("{bus:?}"), message, count);
+    }
+}
 
-        // A copy is zero past the end, and elsewhere a cell of its source, `amount` rows on:
-        // both sides name every row once, so each is matched to its own.
-        for copy in &layout.copies {
-            let bus = format!("copy {}", copy.column);
-            let from = known(copy.row) + AB::Expr::from(AB::F::from_usize(copy.amount));
-            let (reads, cells) = (known(copy.reads), known(copy.cells));
-            builder.assert_zero((AB::Expr::ONE - reads.clone()) * cell(copy.column));
-            builder.push_interaction(&bus, [from, cell(copy.column)], Count::bounded(reads, 1));
-            let source = [known(copy.row), cell(copy.source)];
-            builder.push_interaction(&bus, source, Count::bounded(-cells, 1));
-        }
+impl<AB: AirBuilder<F: Field> + InteractionBuilder> Row for AirRow<'_, AB> {
+    type Value = AB::Expr;
 
-        // A read's address and result are a row of the column it reads and the cell there.
-        for memory in &layout.memories {
-            let bus = format!("memory {}", memory.value);
-            for (bits, result) in &memory.reads {
-                let bits = bits.iter().zip(0..).map(|(&bit, k)| cell(bit) * power(k));
-                let address =
-                    bits.reduce(|sum, bit| sum + bit).expect("a trace has an address bit");
-                builder.push_interaction(&bus, [address, cell(*result)], 1);
-            }
-            let counts = Count::provided(-cell(memory.counts));
-            builder.push_interaction(&bus, [known(memory.row), cell(memory.value)], counts);
-        }
+    fn cell(&self, column: usize) -> AB::Expr {
+        self.cells[column].clone()
+    }
 
-        // Each multiset claim holds the same values on both of its sides.
-        for (group, messages) in layout.multisets.iter().enumerate() {
-            let bus = format!("multiset {group}");
-            for message in messages {
-                let held = match message.held {
-                    Held::Cell(column) => cell(column),
-                    Held::Value(column) => known(column),
-                };
-                let flag = known(message.flag);
-                let count = Count::bounded(if message.sent { flag } else { -flag }, 1);
-                builder.push_interaction(&bus, [known(message.claim), held], count);
-            }
-        }
+    fn next(&self, column: usize) -> AB::Expr {
+        self.nexts[column].clone()
+    }
 
-        // A tied cell is the one value its target holds.
-        for &column in &layout.constants {
-            builder.when_transition().assert_eq(next(column), cell(column));
+    fn known(&self, column: usize) -> AB::Expr {
+        self.known[column].clone()
+    }
+
+    fn number(&self, number: i64) -> AB::Expr {
+        AB::F::from_i64(number).into()
+    }
+
+    fn zero(&mut self, value: AB::Expr) {
+        self.builder.assert_zero(value);
+    }
+
+    fn zero_but_last(&mut self, value: AB::Expr) {
+        match self.gate {
+            Some(gate) => self.builder.assert_zero(self.known[gate].clone() * value),
+            None => self.builder.when_transition().assert_zero(value),
         }
-        for &(column, row, target) in &layout.ties {
-            builder.assert_zero(known(row) * (cell(column) - cell(target)));
-        }
+    }
+
+    fn constant(&mut self, column: usize) {
+        let (cell, next) = (self.cell(column), self.next(column));
+        self.builder.when_transition().assert_eq(next, cell);
+    }
+
+    fn send(&mut self, bus: Bus, message: Vec<AB::Expr>, times: Times) {
+        let count = match times {
+            Times::Always => Count::bounded(AB::Expr::ONE, 1),
+            Times::Where(flag) => Count::bounded(self.known(flag), 1),
+            Times::Counted(_) => unreachable!("what is counted is received"),
+        };
+        self.push(bus, message, count);
+    }
+
+    fn receive(&mut self, bus: Bus, message: Vec<AB::Expr>, times: Times) {
+        let count = match times {
+            Times::Always => Count::bounded(-AB::Expr::ONE, 1),
+            Times::Where(flag) => Count::bounded(-self.known(flag), 1),
+            Times::Counted(counts) => Count::provided(-self.cell(counts)),
+        };
+        self.push(bus, message, count);
     }
 }

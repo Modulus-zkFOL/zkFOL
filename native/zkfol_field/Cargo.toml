@@ -9,7 +9,7 @@ publish = false
 nif = ["dep:rustler"]
 
 [dependencies]
-# The products of cells, in more bits than any field here has room for.
+# Two hundred and fifty-six bits hold every product that the largest field here has room for.
 ethnum = { version = "1.5", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 rustler = { version = "0.38", optional = true }

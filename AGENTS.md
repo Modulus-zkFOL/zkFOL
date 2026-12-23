@@ -2,8 +2,8 @@
 
 zkFOL in Elixir: the logic of *Integer SNARKs for First-Order Logic* (Gabbay–Mendelsohn),
 arithmetised to a uniform AIR and proved through Zinc+, or over a prime field through
-Plonky3. A single Elixir application drives both provers **in-process via Rustler NIFs**
-(not an external runner).
+Plonky3, Stwo or halo2. A single Elixir application drives every prover **in-process via
+Rustler NIFs** (not an external runner).
 
 ## Conventions (source of truth — read them)
 
@@ -23,8 +23,9 @@ them; do not rely on paraphrase (they evolve):
 ## Build / test / run
 
 - `mix compile`: compiles Elixir + the Rust NIFs (`native/zkfol_zinc_plus` and
-  `native/zkfol_plonky3`, rustler, each on the toolchain its crate pins). The NIF builds
-  are slow; avoid needless recompiles.
+  `native/zkfol_plonky3`, rustler, each on the toolchain its crate pins). `native/zkfol_stwo`
+  and `native/zkfol_halo2` build where `config :zkfol, stwo: true, halo2: true` asks, as the
+  test environment does. The NIF builds are slow; avoid needless recompiles.
 - `mix test` — runs the examples as tests (`test/examples_test.exs` wires each
   `Examples.E<Module>` in via `use ExExample.ExUnit`).
 - `mix dialyzer` — type check.
@@ -63,10 +64,10 @@ stops at `Derived`; only proving needs the lowering, which is why it runs last:
   columns; `Zkfol.Prover` proves it on Zinc+. Mode is a sum: `Uair.Plain | Composed`
   (`Composed` = Section 4 lowering for unscheduled pointers; its reads prove
   natively on Zinc+'s pointer query).
-- `Zkfol.FieldProver`: the prover over a prime field, for `prover: :plonky3`. It takes the split
-  shape (`Uair.emit/5`), answers its caller with statement and proof bytes, and verifies
-  from those alone. Its crate is `native/zkfol_plonky3`, and `native/zkfol_field` holds what is
-  no prover's own: the statement, its bounds and its rules.
+- `Zkfol.FieldProver`: the provers over a prime field, for `prover: :plonky3`, `:stwo` or
+  `:halo2`. They take the split shape (`Uair.emit/5`), answer their caller with statement and
+  proof bytes, and verify from those alone. Each has a crate, `native/zkfol_<prover>`, and
+  `native/zkfol_field` holds what they share: the statement, its bounds and its rules.
 - `Zkfol`: the front door, `compile/2` / `emit/2`, journalling the whole act, and
   `verify/2` for a field prover's bytes.
 

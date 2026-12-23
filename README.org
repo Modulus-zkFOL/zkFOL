@@ -6,8 +6,9 @@ zkFOL Plus turns statements of first-order logic into cryptographic
 proofs.  You describe a problem by its rules: a Sudoku, a recurrence,
 the conditions for spending a coin.  zkFOL Plus finds values that
 satisfy the rules, compiles the rules into equations over whole numbers
-or over a prime field, and proves them with Zinc+ or Plonky3.  Anyone who
-receives the proof can check it in milliseconds, without redoing the work.
+or over a prime field, and proves them with Zinc+, Plonky3, Stwo or halo2.
+Anyone who receives the proof can check it in milliseconds, without
+redoing the work.
 
 zkFOL Plus builds on zkFOL, the compiler by Jeremy Ornelas and Murdoch
 J. Gabbay, and adds:
@@ -21,8 +22,8 @@ J. Gabbay, and adds:
   itself.
 - *Finite fields.*  The same logic compiles to a prime field and proves
   with Plonky3, which is faster on long statements and can keep the
-  witness private.  Our [[#research][research]] shows why the meaning carries over,
-  extends it to binary fields and measures more provers.
+  witness private.  Stwo and halo2 stand by as backups.  Our [[#research][research]]
+  shows why the meaning carries over and extends it to binary fields.
 
 * What works today
 
@@ -32,8 +33,8 @@ J. Gabbay, and adds:
 | Proving and checking with Zinc+ | Working, and used by the Modulus testnet                                                                                                                        |
 | Contracts                       | Working: ownership, signed boxes and escrow run end to end on the testnet's configuration, and vesting on a local network                                       |
 | Proving with Plonky3            | Working, over the Goldilocks or KoalaBear field at 100 proven bits of security or more.  Not used by the testnet                                                |
-| Privacy                         | A Plonky3 proof hides the numbers in its witness when asked.  A Zinc+ proof can reveal part of it, so treat a witness proved there as public                    |
-| Stwo and halo2                  | Measured with a research prototype, not yet part of this repository                                                                                             |
+| Proving with Stwo and halo2     | Working, as backups for Plonky3 at 100 bits of security or more.  They build when your config asks for them.  Not used by the testnet                           |
+| Privacy                         | A Plonky3 or halo2 proof hides the numbers in its witness when asked.  A Zinc+ or Stwo proof can reveal part of it, so treat a witness proved there as public   |
 
 The Modulus docs keep the testnet's current [[https://docs.moduluszk.io/overview/status-and-limits][status and limits]], including
 the external audit now in progress.
@@ -57,9 +58,9 @@ Then build and test:
   mix test
 #+end_src
 
-The first build compiles the two provers, Zinc+ and Plonky3, which takes
-a few minutes.  Each pins its own Rust release, and rustup fetches both.
-Open an interactive shell and try the examples below:
+The first build compiles the provers, which takes several minutes.  Each
+pins its own Rust release, and rustup fetches them.  Open an interactive
+shell and try the examples below:
 
 #+begin_src sh
   iex --sname plus -S mix
@@ -188,9 +189,10 @@ examples runs from start to checked proof in under a second.
 ** Prove over a prime field, and in private
 
 =compile= proves with Zinc+ over whole numbers unless told otherwise.
-=prover:= names Plonky3 instead, which proves over a prime field and can
-keep the witness to itself.  This opens the time lock above without
-saying whether the owner signed or the height was reached:
+=prover:= names another one, which proves over a prime field.  Plonky3 is
+the one to reach for first, and it can keep the witness to itself.  This
+opens the time lock above without saying whether the owner signed or the
+height was reached:
 
 #+begin_src elixir
   run =
@@ -221,8 +223,37 @@ derivation.  The length can tell how many steps a recursion ran, how many
 different values a list holds, or which clause was used when only some of
 them recurse.  A spending condition like this one always has the same
 length, so its statement is the same whoever signs and at whatever
-height.  The hiding is Plonky3's, and nobody outside the project has
-reviewed how it is used here yet.
+height.  The hiding is the prover's own, and nobody outside the project
+has reviewed how it is used here yet.
+
+** Prove with a backup
+
+Two more provers take the same rules.  If a problem is ever found in one
+of them, change =prover:= and carry on:
+
+- =prover: :stwo= is the fastest on long statements.  It has no private
+  proofs.
+- =prover: :halo2= makes by far the smallest proofs: 2 kB for the time lock
+  above, or 4 kB in private.  It takes the longest to make them, so it
+  suits contracts and short rules best, and a process takes up to two
+  seconds more over its first proof of each size.  It rests on discrete
+  logarithms, which a quantum computer would break, where the others rest
+  on a hash.
+
+| Prover              | Private proofs | Numbers compared | Longest trace  |
+|---------------------+----------------+------------------+----------------|
+| Plonky3, Goldilocks | yes            | up to 62 bits    | 1,048,576 rows |
+| Plonky3, KoalaBear  | yes            | up to 30 bits    | 262,144 rows   |
+| Stwo                | no             | up to 30 bits    | 65,536 rows    |
+| halo2               | yes            | up to 62 bits    | 8,192 rows     |
+
+A trace has a row for each step of a recursion.  These are the longest at
+100 bits of security, measured on the recursion under [[#research][Research]].  On
+KoalaBear and Stwo a wider rule or a private proof gets fewer.  halo2 takes
+a rule that reads a list on up to 256 rows, enough to add up 127 numbers.
+
+The backups build when your config asks for them, as shown [[#use-it-in-your-project][below]].
+=Zkfol.verify= reads from the statement which prover it is for.
 
 * How it works
 
@@ -233,7 +264,7 @@ reviewed how it is used here yet.
    statement has value 0, so "and" adds, "or" multiplies, and =x = y=
    becomes =(x - y)²=.  For a prime field, each equation stands on its own
    and the numbers in it are bounded, so that nothing can wrap around.
-4. *Prove.*  Zinc+ or Plonky3 commits to the witness, proves that every
+4. *Prove.*  The prover commits to the witness, proves that every
    equation holds, and gives a proof that a separate verifier can check.
    Over a prime field, the verifier first works out for itself that the
    bounds are enough.
@@ -263,10 +294,23 @@ December 2026.  Plonky3 and Stwo run at 100-bit settings; the study says
 what each rests on.  halo2 took 4,911 ms and makes the smallest proofs,
 9.7 kB.
 
-The provers in this repository, on the same kind of machine a day later:
-Plonky3 took 88 ms on Goldilocks and 513 ms in private, and about half of
-that when built for the machine's own processor, as shown below.  Zinc+
-took 1,822 ms, since here it still proves the older shape.
+The provers in this repository, called as you would call them, on the same
+kind of machine on 23 December 2026.  The time lock is the one from the
+examples above, and the 8,192 rows are the study's benchmark:
+
+| Prover                       | Time lock | Check | Proof  | 8,192 rows | Check | Proof   |
+|------------------------------+-----------+-------+--------+------------+-------+---------|
+| Zinc+                        | 13 ms     | 2 ms  | 48 kB  | 1,634 ms   | 41 ms | 343 kB  |
+| Plonky3, Goldilocks          | 32 ms     | 3 ms  | 97 kB  | 108 ms     | 8 ms  | 269 kB  |
+| Plonky3, KoalaBear           | 38 ms     | 3 ms  | 87 kB  | 86 ms      | 8 ms  | 258 kB  |
+| Stwo                         | 18 ms     | 1 ms  | 80 kB  | 73 ms      | 3 ms  | 208 kB  |
+| halo2                        | 70 ms     | 7 ms  | 2.2 kB | 2,054 ms   | 64 ms | 4.3 kB  |
+| Plonky3, Goldilocks, private | 50 ms     | 7 ms  | 220 kB | 404 ms     | 16 ms | 569 kB  |
+| Plonky3, KoalaBear, private  | 52 ms     | 7 ms  | 208 kB | 284 ms     | 14 ms | 488 kB  |
+| halo2, private               | 135 ms    | 7 ms  | 4.4 kB | 6,145 ms   | 73 ms | 11.9 kB |
+
+Zinc+ still proves the older shape here.  Plonky3 takes about half as long
+when built for the machine's own processor, as shown below.
 
 * Use it in your project
 
@@ -287,10 +331,13 @@ The solver reads its settings from your project, so put these in your
     package_environment: [:elixir_process, :mapset, :interval, :constraints]
 #+end_src
 
-Two more settings there concern the Plonky3 build.  Take either or
-neither:
+More settings there choose the provers over a prime field.  Take any or
+none of them:
 
 #+begin_src elixir
+  # Build the two backups as well.  Stwo brings a nightly Rust of its own.
+  config :zkfol, halo2: true, stwo: true
+
   # Leave Plonky3 out, if you never prove over a field.
   config :zkfol, plonky3: false
 
@@ -326,7 +373,7 @@ public issue.
   [[https://eprint.iacr.org/2024/954][Arithmetisation of computation via polynomial semantics for first-order logic]],
   and M. J. Gabbay and A. Mendelsohn, /Integer SNARKs for First-Order Logic/,
   whose draft is in [[file:paper/][paper/]].
-- The proof systems: [[https://eprint.iacr.org/2026/855][Zinc+]] and [[https://github.com/Plonky3/Plonky3][Plonky3]].
+- The proof systems: [[https://eprint.iacr.org/2026/855][Zinc+]], [[https://github.com/Plonky3/Plonky3][Plonky3]], [[https://github.com/starkware-libs/proving][Stwo]] and [[https://github.com/zcash/halo2][halo2]].
 
 zkFOL Plus is independent work.  The authors of zkFOL and of these papers
 have not reviewed or endorsed it.

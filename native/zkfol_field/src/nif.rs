@@ -57,6 +57,8 @@ pub fn locked<'a>(lock: &'a str, package: &str) -> &'a str {
 enum Field {
     Goldilocks,
     KoalaBear,
+    Pallas,
+    Mersenne31,
 }
 
 #[derive(NifMap)]
@@ -72,6 +74,8 @@ impl From<Settings> for Options {
             field: match settings.field {
                 Field::Goldilocks => crate::Field::Goldilocks,
                 Field::KoalaBear => crate::Field::KoalaBear,
+                Field::Pallas => crate::Field::Pallas,
+                Field::Mersenne31 => crate::Field::Mersenne31,
             },
             // No proof reaches as many as a byte holds, so more than that is refused too.
             security: settings.security_bits.try_into().unwrap_or(u8::MAX),
@@ -165,6 +169,8 @@ pub fn verified(
         field: match options.field {
             crate::Field::Goldilocks => Field::Goldilocks,
             crate::Field::KoalaBear => Field::KoalaBear,
+            crate::Field::Pallas => Field::Pallas,
+            crate::Field::Mersenne31 => Field::Mersenne31,
         },
         security_bits: options.security,
         private: options.private,

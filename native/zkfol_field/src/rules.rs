@@ -1,8 +1,9 @@
 //! The statement's rules, as constraints on the rows of one trace and lookups between them.
 //!
-//! [`Layout`] says which columns there are. Here is what holds of them, stated once for any
-//! proof system that checks a trace row by row and balances messages between its rows: it says
-//! what a cell is to it, and takes the constraints and the messages as they come.
+//! [`Layout`] says which columns there are. Here is what holds of them, stated once for the
+//! proof systems that check a trace row by row and balance messages between its rows, Plonky3
+//! and Stwo: each says what a cell is to it, and takes the constraints and the messages as
+//! they come. halo2 has arguments of its own for the rest, so its circuit states the rules anew.
 
 use std::ops::{Add, Mul, Sub};
 

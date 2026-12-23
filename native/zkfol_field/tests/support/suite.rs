@@ -16,6 +16,8 @@ use super::support::{fixture, fixtures, forged, one_constraint, regs_mod, Fixtur
 /// A prover crate, as these tests see it.
 pub trait Tested {
     const PROVER: Prover;
+    /// Whether it commits a copy of a shift, which a forger could claim values of.
+    const COPIES: bool;
 
     fn prove(spec: &[u8], witness: &[Vec<i64>], options: &Options) -> Proved;
 
@@ -28,12 +30,19 @@ pub trait Tested {
         cells: &[Vec<i64>],
         claims: &[(usize, usize, i64)],
     ) -> Result<(), Refusal>;
+
+    /// Whether `cells` keep the rules that the verifier holds them to.
+    fn holds(statement: &[u8], cells: &[Vec<i64>]) -> bool {
+        Self::verdict(statement, cells, &[]).is_ok()
+    }
 }
 
 /// Every setting the crate proves at.
 pub fn options<C: Tested>() -> impl Iterator<Item = Options> {
-    C::PROVER.fields().iter().flat_map(|&field| {
-        [false, true].map(|private| Options { field, private, ..Options::default() })
+    let private = if C::PROVER.hides() { vec![false, true] } else { vec![false] };
+    C::PROVER.fields().iter().flat_map(move |&field| {
+        let options = move |private| Options { field, private, ..Options::default() };
+        private.clone().into_iter().map(options)
     })
 }
 
@@ -102,7 +111,8 @@ pub fn the_verifier_refuses_every_forged_trace<C: Tested>() -> usize {
             };
             // A shift by one row is the next row of its own column: no value to claim.
             let shifts = Spec::read(&honest.spec).unwrap().shifts;
-            if forged.shifts.iter().any(|&(shift, ..)| shifts[shift].amount == 1) {
+            let copied = |shift: usize| C::COPIES && shifts[shift].amount > 1;
+            if !forged.shifts.iter().all(|&(shift, ..)| copied(shift)) {
                 continue;
             }
             let name = format!("{} of {} {options:?}", forged.forgery, honest.name);
@@ -138,8 +148,7 @@ pub fn a_column_is_held_to_its_bound<C: Tested>() {
                 let cell = reduced(field, cell);
                 let holds = (0..=most).contains(&cell);
                 let name = format!("{field:?}: {cell} of {bits} bits");
-                let said = C::verdict(&statement, &[vec![0, cell]], &[]);
-                assert_eq!(said.is_ok(), holds, "{name}");
+                assert_eq!(C::holds(&statement, &[vec![0, cell]]), holds, "{name}");
             }
         }
     }
@@ -167,7 +176,7 @@ pub fn the_verifier_agrees_with_the_integers<C: Tested>() {
                 let bounded = bits > 63 || value >> bits == 0;
                 let holds = bounded && witness::check(&read.spec, &cells).is_ok();
                 let name = format!("{} column {column} row {row} at {value}", fixture.name);
-                assert_eq!(C::verdict(&statement, &cells, &[]).is_ok(), holds, "{name}");
+                assert_eq!(C::holds(&statement, &cells), holds, "{name}");
                 kept += usize::from(holds);
             }
         }

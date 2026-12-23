@@ -1,0 +1,4 @@
+# Stwo's prover needs SIMD that only a nightly has. This is the one its own repository pins.
+[toolchain]
+channel = "nightly-2026-11-30"
+profile = "minimal"

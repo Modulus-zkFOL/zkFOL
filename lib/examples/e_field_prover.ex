@@ -1,7 +1,8 @@
 defmodule Examples.EFieldProver do
   @moduledoc """
   I am the field provers' evidence: statements proved through the front door and read back
-  from their bytes alone, and every forgery and alteration of them refused.
+  from their bytes alone, and every forgery and alteration of them refused. I run on each
+  prover that stands here, which for the tests is all of them.
   """
 
   use ExExample
@@ -161,7 +162,7 @@ defmodule Examples.EFieldProver do
   @doc "Security that a prover cannot prove is refused, not lowered, however much it is."
   @spec unreachable_security() :: [Refusal.t()]
   example unreachable_security do
-    for {prover, bits} <- [plonky3: 99, plonky3: 200, plonky3: 356],
+    for {prover, bits} <- [plonky3: 99, plonky3: 200, plonky3: 356, halo2: 127, stwo: 120],
         prover in FieldProver.built() do
       act = [args: [1_000, 1_000, 1, 99], prover: {prover, security_bits: bits}]
       ran = Zkfol.compile(timelock(), act)
@@ -174,8 +175,8 @@ defmodule Examples.EFieldProver do
 
   @doc """
   A setting that would not count is raised before the act begins: `private:` beside `prover:`
-  and not in it, or under Zinc+, which hides nothing, or a field that the prover does not have.
-  So is a prover that nobody has heard of, or what is no name.
+  and not in it, or under Zinc+ or Stwo, which hide nothing, or a field that the prover does not
+  have. So is a prover that nobody has heard of, or what is no name.
   """
   @spec misplaced_settings() :: [String.t()]
   example misplaced_settings do
@@ -184,6 +185,8 @@ defmodule Examples.EFieldProver do
           {[prover: :plonky3, private: true], ":private"},
           {[prover: {:plonky3, field: :m31, private: true}], ":m31"},
           {[prover: {:plonky3, private: :yes}], ":yes"},
+          {[prover: {:halo2, field: :goldilocks}], ":pallas"},
+          {[prover: {:stwo, private: true}], "one of [false]"},
           {[prover: :groth16], ":groth16"},
           {[prover: "plonky3"], "is a name"}
         ] do
@@ -228,14 +231,16 @@ defmodule Examples.EFieldProver do
 
   @doc """
   A proof stands for the one statement: not for one of another security, of other privacy, or
-  of another height the box is spent at. Bytes that are no statement are refused as that.
+  of another height the box is spent at. Bytes that are no statement are refused as that, and so
+  are those that say a proof of Stwo's hides something.
   """
   @spec altered_statement() :: [Refusal.t()]
   example altered_statement do
-    for %Prover.Report{statement: statement, proof: proof} <- contract(),
+    for %Prover.Report{statement: statement, proof: proof, field: field} <- contract(),
         {altered, reason} <- [
           {flipped(statement, 7), :verifier_rejected},
-          {flipped(statement, 8), :verifier_rejected},
+          {flipped(statement, 8),
+           if(field == :mersenne31, do: :statement_unread, else: :verifier_rejected)},
           {flipped(statement, byte_size(statement) - 1), :verifier_rejected},
           {proof, :statement_unread}
         ] do
@@ -247,13 +252,13 @@ defmodule Examples.EFieldProver do
   # Each prover that stands here, on each of its fields.
   @spec on_each_field() :: [{FieldProver.name(), [FieldProver.option()]}]
   defp on_each_field do
-    fields = [plonky3: :goldilocks, plonky3: :koala_bear]
+    fields = [plonky3: :goldilocks, plonky3: :koala_bear, halo2: :pallas, stwo: :mersenne31]
     for {prover, field} <- fields, prover in FieldProver.built(), do: {prover, field: field}
   end
 
   # The provers that stand here and can hide a witness.
   @spec hiding() :: [FieldProver.name()]
-  defp hiding, do: for(prover <- [:plonky3], prover in FieldProver.built(), do: prover)
+  defp hiding, do: for(prover <- [:plonky3, :halo2], prover in FieldProver.built(), do: prover)
 
   @spec split(Statement.t(), [Interpretation.claim()]) :: Uair.t()
   defp split(statement, claims) do

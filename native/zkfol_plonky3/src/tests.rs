@@ -23,6 +23,7 @@ struct Plonky3;
 
 impl Tested for Plonky3 {
     const PROVER: Prover = Prover::Plonky3;
+    const COPIES: bool = true;
 
     fn prove(spec: &[u8], witness: &[Vec<i64>], options: &Options) -> Proved {
         prove(spec, witness, options)

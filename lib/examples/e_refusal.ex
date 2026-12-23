@@ -67,7 +67,7 @@ defmodule Examples.ERefusal do
       {:precedes_base_case, %{n: 0, base: 1}},
       {:prover_died, %{}},
       {:prover_failed, %{said: "the prover panicked"}},
-      {:prover_not_built, %{prover: :plonky3}},
+      {:prover_not_built, %{prover: :halo2}},
       {:prover_timeout, %{intent: 7}},
       {:publicity_is_the_acts, %{claims: [{"fib.v", 1, 8}]}},
       {:not_solved, %{stage: Zkfol.Derivation}},

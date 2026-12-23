@@ -221,6 +221,13 @@ fn bounds_are_judged_and_not_trusted() {
         let refusal = Err(Refusal::BoundTooWide { column, bits: limit + 1, limit });
         assert_eq!(check(&spec, &bounds, Field::Goldilocks), refusal, "{what}");
     }
+
+    // The widest field has room for bounds longer than any cell, which no prover is given.
+    let spec = Spec::read(&one_constraint(1, &[Op::Const(0)])).unwrap();
+    for bits in 1..=256 {
+        let taken = check(&spec, &[Bound::Bits(bits)], Field::Pallas).is_ok();
+        assert_eq!(taken, bits < 64 || bits == 255, "{bits} bits");
+    }
 }
 
 /// For a constraint that reads every column once the interval is exact, so the verdict has
@@ -345,6 +352,23 @@ fn a_statement_is_all_of_its_bytes() {
             changed[at] ^= 1;
             let read = Statement::read(&changed);
             assert!(read.is_err() || read.unwrap().digest != digest, "{} at {at}", fixture.name);
+        }
+    }
+}
+
+/// A statement says of its proof that it hides the witness, so no prover may be named beside
+/// that which cannot. The field has to be one of the prover's as well.
+#[test]
+fn a_statement_claims_only_what_its_prover_has() {
+    let spec = one_constraint(1, &[Op::Up(0)]);
+    for prover in [Prover::Plonky3, Prover::Halo2, Prover::Stwo] {
+        for field in [Field::Goldilocks, Field::KoalaBear, Field::Pallas, Field::Mersenne31] {
+            for private in [false, true] {
+                let options = Options { field, private, ..Options::default() };
+                let bytes = Statement::write(prover, &options, &[Bound::Bits(1)], &spec);
+                let own = prover.fields().contains(&field) && (!private || prover.hides());
+                assert_eq!(Statement::read(&bytes).is_ok(), own, "{prover:?} {options:?}");
+            }
         }
     }
 }

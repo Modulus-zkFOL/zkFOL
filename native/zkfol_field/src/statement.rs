@@ -7,10 +7,11 @@
 //! ```text
 //! magic      4   "ZKFP"
 //! version    1   0x01
-//! prover     1   1 = Plonky3
-//! field      1   1 = Goldilocks, 2 = KoalaBear, one that the prover proves over
+//! prover     1   1 = Plonky3, 2 = halo2, 3 = Stwo
+//! field      1   1 = Goldilocks, 2 = KoalaBear, 3 = Pallas, 4 = Mersenne31, one that the
+//!                prover proves over
 //! security   1   the bits of security the proof must reach, at least 100
-//! private    1   0 = no privacy claimed, 1 = zero knowledge
+//! private    1   0 = no privacy claimed, 1 = zero knowledge, from a prover that has it
 //! bounds         n x u8, a 32-bit big-endian count first, one per column:
 //!                0 = public, 1 = Boolean, w from 2 to 63 = every cell in [0, 2^w), and
 //!                the modulus's own length = nothing to check
@@ -40,6 +41,8 @@ pub const LEAST_SECURITY: u8 = 100;
 #[repr(u8)]
 pub enum Prover {
     Plonky3 = 1,
+    Halo2 = 2,
+    Stwo = 3,
 }
 
 impl Prover {
@@ -47,7 +50,14 @@ impl Prover {
     pub const fn fields(self) -> &'static [Field] {
         match self {
             Prover::Plonky3 => &[Field::Goldilocks, Field::KoalaBear],
+            Prover::Halo2 => &[Field::Pallas],
+            Prover::Stwo => &[Field::Mersenne31],
         }
+    }
+
+    /// Whether it can hide a witness.
+    pub const fn hides(self) -> bool {
+        !matches!(self, Prover::Stwo)
     }
 }
 
@@ -60,6 +70,10 @@ pub enum Field {
     Goldilocks = 1,
     /// `2^31 - 2^24 + 1`
     KoalaBear = 2,
+    /// The scalars of the curve Pallas, just past `2^254`.
+    Pallas = 3,
+    /// `2^31 - 1`
+    Mersenne31 = 4,
 }
 
 impl Field {
@@ -67,6 +81,11 @@ impl Field {
         match self {
             Field::Goldilocks => I256::new(0xffff_ffff_0000_0001),
             Field::KoalaBear => I256::new(0x7f00_0001),
+            Field::Pallas => {
+                let low = 0x2246_98fc_0994_a8dd_8c46_eb21_0000_0001;
+                I256::from_words(0x4000_0000_0000_0000_0000_0000_0000_0000, low)
+            }
+            Field::Mersenne31 => I256::new(0x7fff_ffff),
         }
     }
 
@@ -142,6 +161,8 @@ impl Statement {
         let refusal = r.refuse("a known prover");
         let prover = match r.u8()? {
             1 => Prover::Plonky3,
+            2 => Prover::Halo2,
+            3 => Prover::Stwo,
             _ => return Err(refusal),
         };
         let refusal = r.refuse("a field the prover proves over");
@@ -152,10 +173,10 @@ impl Statement {
         if security < LEAST_SECURITY {
             return Err(Refusal::SecurityTooLow { bits: security, least: LEAST_SECURITY });
         }
-        let refusal = r.refuse("0 or 1 for privacy");
+        let refusal = r.refuse("0 for privacy, or 1 where the prover can hide a witness");
         let private = match r.u8()? {
             0 => false,
-            1 => true,
+            1 if prover.hides() => true,
             _ => return Err(refusal),
         };
         let refusal = r.refuse("one bound per column, public ones for the public columns");

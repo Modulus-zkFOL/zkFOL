@@ -75,6 +75,7 @@ macro_rules! with_suite {
                 type $suite = koala_bear::Hiding;
                 $body
             }
+            _ => unreachable!("a statement that was read is over a field of its prover"),
         }
     };
 }

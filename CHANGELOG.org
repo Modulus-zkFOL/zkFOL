@@ -4,6 +4,12 @@
   KoalaBear, at 100 proven bits of security or more, and
   ~prover: {:plonky3, private: true}~ hides the numbers in its witness.
   Zinc+ stays the default.
+- ~prover: :stwo~ and ~prover: :halo2~ are backups for it. Stwo is the
+  fastest on long statements and has no private proofs. halo2 makes the
+  smallest proofs, 2 kB for a contract's rule, and hides the witness when
+  asked. It takes traces of up to 8,192 rows, or 256 where a rule reads a
+  list. They build where ~config :zkfol, stwo: true, halo2: true~ asks for
+  them.
 - ~Zkfol.verify/2~ checks a field proof from its two byte strings and says
   what it establishes.
 - ~Zkfol.Uair.emit/5~ takes the shape of the constraints: ~:summed~, the
@@ -54,6 +60,8 @@
   ~config :zkfol, plonky3: false~ leaves it out.
 ** Dependencies
 - Plonky3 ~0d80373~, on Rust 1.97.0.
+- Where they are asked for, halo2_proofs 0.4.2 and Stwo ~27d1eff~, the latter
+  on Rust nightly-2026-11-30.
 
 * V0.7.0
 ** Features

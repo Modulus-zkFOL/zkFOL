@@ -32,9 +32,9 @@ defmodule Zkfol do
   @doc """
   I am the whole act: define, run, verdicts, prove, receipt.
 
-  `prover:` is who proves, a `t:Zkfol.Prover.choice/0`: Zinc+ unless it says `:plonky3` or,
-  with settings, `{:plonky3, field: :koala_bear, private: true}`. An option nobody takes is
-  raised before anything runs.
+  `prover:` is who proves, a `t:Zkfol.Prover.choice/0`: Zinc+ unless it says `:plonky3`,
+  `:stwo` or `:halo2`, or one of them with settings, as `{:plonky3, private: true}`. An option
+  nobody takes is raised before anything runs.
   """
   @spec compile(target(), keyword()) :: Log.Run.t()
   def compile(target, opts \\ []), do: taken(target, opts, :compile)

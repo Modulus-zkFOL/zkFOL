@@ -1,0 +1,30 @@
+[package]
+name = "zkfol_binius"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Binius64 at one commit, of 20 November 2026.
+binius-alloc = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-core = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-field = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-hash = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-iop = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-iop-prover = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-math = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-prover = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-transcript = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-utils = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+binius-verifier = { git = "https://github.com/binius-zk/binius64", rev = "487127b4af96f5d0c0bf2c960fcd0c706ef13b11" }
+rustler = "0.38"
+zkfol_field = { path = "../zkfol_field", features = ["nif"] }
+
+[dev-dependencies]
+rand = "0.10"
+
+[profile.release]
+opt-level = 3

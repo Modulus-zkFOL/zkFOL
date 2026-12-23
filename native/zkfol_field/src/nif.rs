@@ -59,6 +59,7 @@ enum Field {
     KoalaBear,
     Pallas,
     Mersenne31,
+    Binary,
 }
 
 #[derive(NifMap)]
@@ -76,6 +77,7 @@ impl From<Settings> for Options {
                 Field::KoalaBear => crate::Field::KoalaBear,
                 Field::Pallas => crate::Field::Pallas,
                 Field::Mersenne31 => crate::Field::Mersenne31,
+                Field::Binary => crate::Field::Binary,
             },
             // No proof reaches as many as a byte holds, so more than that is refused too.
             security: settings.security_bits.try_into().unwrap_or(u8::MAX),
@@ -171,6 +173,7 @@ pub fn verified(
             crate::Field::KoalaBear => Field::KoalaBear,
             crate::Field::Pallas => Field::Pallas,
             crate::Field::Mersenne31 => Field::Mersenne31,
+            crate::Field::Binary => Field::Binary,
         },
         security_bits: options.security,
         private: options.private,

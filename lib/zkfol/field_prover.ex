@@ -1,7 +1,7 @@
 defmodule Zkfol.FieldProver do
   @moduledoc """
-  I am the provers over a prime field, each behind a NIF: a split UAIR goes in, and out come the
-  bytes of its statement and of a proof, which together are all a verifier needs.
+  I am the provers over a field, each behind a NIF: a split UAIR goes in, and out come the bytes
+  of its statement and of a proof, which together are all a verifier needs.
 
   - `:plonky3` proves over Goldilocks or KoalaBear, on traces of up to `2^20` rows and `2^18`.
     It is the one that builds unasked.
@@ -12,13 +12,19 @@ defmodule Zkfol.FieldProver do
     contract's rule, and take the longest to make. They rest on discrete logarithms, where the
     others rest on a hash alone. The first proof of its size in a process, made or checked,
     takes up to two seconds more.
+  - `:binius` proves with Binius64 over the binary field of `2^128` elements, on words of 64
+    bits, on traces of up to `2^14` rows. A column of zeros and ones takes a bit a row, and a
+    rule on such columns alone is checked 64 rows at once. It is the fastest on a contract's
+    rule, and hides nothing.
 
-  The last two build where `config :zkfol, stwo: true` and `halo2: true` ask for them. A trace
-  can be as long as that at 100 bits of security. A higher level or a wider rule leaves it less
-  on a field of 31 bits.
+  The last three build where `config :zkfol, stwo: true`, `halo2: true` and `binius: true` ask
+  for them. A trace can be as long as that at 100 bits of security. A higher level or a wider
+  rule leaves it less on a field of 31 bits, and a wider rule on Binius64, whose circuit grows
+  with every cell.
 
   How large a number may be depends on the field. A comparison takes any that a statement can
-  carry on Goldilocks and Pallas, and those below `2^30` on KoalaBear and on Stwo. The statement
+  carry on Goldilocks, Pallas and the binary field, and those below `2^30` on KoalaBear and on
+  Stwo. The statement
   of a private proof tells of the witness the length of each of its recursions and the values
   claimed, so there the rule alone sets the size: where it multiplies two private numbers, each
   has about 32 bits on Goldilocks and 15 on KoalaBear. What does not fit is refused.
@@ -35,6 +41,7 @@ defmodule Zkfol.FieldProver do
 
   import Bitwise
 
+  alias Zkfol.FieldProver.Binius
   alias Zkfol.FieldProver.Halo2
   alias Zkfol.FieldProver.Plonky3
   alias Zkfol.FieldProver.Stwo
@@ -44,10 +51,10 @@ defmodule Zkfol.FieldProver do
   alias Zkfol.Uair.Wire
 
   @typedoc "A prover."
-  @type name :: :plonky3 | :halo2 | :stwo
+  @type name :: :plonky3 | :halo2 | :stwo | :binius
 
-  @typedoc "The prime field a proof stands in."
-  @type field :: :goldilocks | :koala_bear | :pallas | :mersenne31
+  @typedoc "The field a proof stands in: a prime one, or the binary one of `2^128` elements."
+  @type field :: :goldilocks | :koala_bear | :pallas | :mersenne31 | :binary
 
   @typedoc """
   A setting: the field, one that the prover has; whether the proof hides the witness; and the
@@ -63,7 +70,8 @@ defmodule Zkfol.FieldProver do
   @provers %{
     1 => {:plonky3, Plonky3, [:goldilocks, :koala_bear], true},
     2 => {:halo2, Halo2, [:pallas], true},
-    3 => {:stwo, Stwo, [:mersenne31], false}
+    3 => {:stwo, Stwo, [:mersenne31], false},
+    4 => {:binius, Binius, [:binary], false}
   }
 
   typedstruct module: Proven, enforce: true do

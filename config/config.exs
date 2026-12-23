@@ -12,7 +12,7 @@ config :al, AL.MCP, port: 3033
 # Tests keep their own store, apart from a live node's log, and serve nothing. They run every
 # field prover, those a host has to ask for too.
 if config_env() == :test do
-  config :zkfol, halo2: true, stwo: true
+  config :zkfol, halo2: true, stwo: true, binius: true
   System.put_env("AL_MNESIA_DISTRIBUTED", "false")
   config :al, mnesia_dir: ".mnesiastore-test/"
   config :al, AL.MCP, enabled: false

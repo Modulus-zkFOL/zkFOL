@@ -7,9 +7,9 @@
 //! ```text
 //! magic      4   "ZKFP"
 //! version    1   0x01
-//! prover     1   1 = Plonky3, 2 = halo2, 3 = Stwo
-//! field      1   1 = Goldilocks, 2 = KoalaBear, 3 = Pallas, 4 = Mersenne31, one that the
-//!                prover proves over
+//! prover     1   1 = Plonky3, 2 = halo2, 3 = Stwo, 4 = Binius64
+//! field      1   1 = Goldilocks, 2 = KoalaBear, 3 = Pallas, 4 = Mersenne31, 5 = binary, one
+//!                that the prover proves over
 //! security   1   the bits of security the proof must reach, at least 100
 //! private    1   0 = no privacy claimed, 1 = zero knowledge, from a prover that has it
 //! bounds         n x u8, a 32-bit big-endian count first, one per column:
@@ -43,6 +43,7 @@ pub enum Prover {
     Plonky3 = 1,
     Halo2 = 2,
     Stwo = 3,
+    Binius = 4,
 }
 
 impl Prover {
@@ -52,16 +53,17 @@ impl Prover {
             Prover::Plonky3 => &[Field::Goldilocks, Field::KoalaBear],
             Prover::Halo2 => &[Field::Pallas],
             Prover::Stwo => &[Field::Mersenne31],
+            Prover::Binius => &[Field::Binary],
         }
     }
 
     /// Whether it can hide a witness.
     pub const fn hides(self) -> bool {
-        !matches!(self, Prover::Stwo)
+        matches!(self, Prover::Plonky3 | Prover::Halo2)
     }
 }
 
-/// The prime field the constraints are checked in.
+/// The field the constraints are checked in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Field {
@@ -74,6 +76,10 @@ pub enum Field {
     Pallas = 3,
     /// `2^31 - 1`
     Mersenne31 = 4,
+    /// Words of 64 bits, and arithmetic modulo `2^64`, for a proof over the field of `2^128`
+    /// elements. No product of words may be asked to be zero, since it can be with no factor
+    /// that is.
+    Binary = 5,
 }
 
 impl Field {
@@ -86,6 +92,7 @@ impl Field {
                 I256::from_words(0x4000_0000_0000_0000_0000_0000_0000_0000, low)
             }
             Field::Mersenne31 => I256::new(0x7fff_ffff),
+            Field::Binary => I256::new(1 << 64),
         }
     }
 
@@ -163,6 +170,7 @@ impl Statement {
             1 => Prover::Plonky3,
             2 => Prover::Halo2,
             3 => Prover::Stwo,
+            4 => Prover::Binius,
             _ => return Err(refusal),
         };
         let refusal = r.refuse("a field the prover proves over");

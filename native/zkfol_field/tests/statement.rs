@@ -361,8 +361,15 @@ fn a_statement_is_all_of_its_bytes() {
 #[test]
 fn a_statement_claims_only_what_its_prover_has() {
     let spec = one_constraint(1, &[Op::Up(0)]);
-    for prover in [Prover::Plonky3, Prover::Halo2, Prover::Stwo] {
-        for field in [Field::Goldilocks, Field::KoalaBear, Field::Pallas, Field::Mersenne31] {
+    for prover in [Prover::Plonky3, Prover::Halo2, Prover::Stwo, Prover::Binius] {
+        let fields = [
+            Field::Goldilocks,
+            Field::KoalaBear,
+            Field::Pallas,
+            Field::Mersenne31,
+            Field::Binary,
+        ];
+        for field in fields {
             for private in [false, true] {
                 let options = Options { field, private, ..Options::default() };
                 let bytes = Statement::write(prover, &options, &[Bound::Bits(1)], &spec);

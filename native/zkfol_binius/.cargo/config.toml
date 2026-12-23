@@ -1,0 +1,4 @@
+# Products over the binary field take an instruction that x86-64 has had since 2010, and are
+# several times slower without it. RUSTFLAGS replaces this, as `-C target-cpu=native` does.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-feature=+pclmulqdq"]

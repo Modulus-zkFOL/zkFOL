@@ -6,14 +6,14 @@ config :al,
   package_channels: [{:builtin, {:priv, "packages"}}],
   package_environment: [:elixir_process, :mapset, :interval, :constraints]
 
-# AL's MCP server sits off its 3031 default: 3030 next door is the GT MCP server.
-config :al, AL.MCP, port: 3033
+# AL can serve its shell over MCP, to whoever reaches the port. It is off, so the library opens none.
+# Where you want it, `enabled: true, port: 3033` keeps it apart from the GT MCP server at 3030.
+config :al, AL.MCP, enabled: false
 
-# Tests keep their own store, apart from a live node's log, and serve nothing. They run every
-# field prover, those a host has to ask for too.
+# Tests keep their own store, apart from a live node's log. They run every field prover, those a
+# host has to ask for too.
 if config_env() == :test do
   config :zkfol, halo2: true, stwo: true, binius: true
   System.put_env("AL_MNESIA_DISTRIBUTED", "false")
   config :al, mnesia_dir: ".mnesiastore-test/"
-  config :al, AL.MCP, enabled: false
 end

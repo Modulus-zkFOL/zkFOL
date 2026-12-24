@@ -358,6 +358,9 @@ The solver reads its settings from your project, so put these in your
     transaction_programs: [:bootstrap, :package_system],
     package_channels: [{:builtin, {:priv, "packages"}}],
     package_environment: [:elixir_process, :mapset, :interval, :constraints]
+
+  # The solver can serve its shell over a port.  Off, it opens none.
+  config :al, AL.MCP, enabled: false
 #+end_src
 
 More settings there choose the provers over a field.  Take any or none

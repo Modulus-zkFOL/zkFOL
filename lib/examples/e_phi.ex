@@ -232,6 +232,83 @@ defmodule Examples.EPhi do
     hd(statements)
   end
 
+  defrel half(whole, kept) do
+    kept >= whole - kept
+  end
+
+  defrel bit(b) do
+    b * b = b
+  end
+
+  defrel shares(whole, one, other) do
+    whole = one + other
+    one = whole - other
+  end
+
+  defrel endless(x) do
+    xs = [x | ys]
+    ys = [x | xs]
+  end
+
+  defrel called(f, x), do: f.(x)
+
+  defrel called_by_itself(x) do
+    f = called(f)
+    f.(x)
+  end
+
+  @doc """
+  A number may stand on both sides of an equation, and two names may each be said by the other.
+  Such an equation is a constraint like any other, and the solver and the predicate hold it at
+  the same numbers.
+  """
+  @spec names_on_both_sides() :: [Zkfol.Ast.pred()]
+  example names_on_both_sides do
+    for {relation, held, others} <- [
+          {half(), [[7, 4], [7, 7], [0, 0]], [[7, 3], [1, 0]]},
+          {bit(), [[0], [1]], [[2], [7]]},
+          {shares(), [[10, 3, 7], [0, 0, 0]], [[10, 3, 6], [3, 10, 7]]}
+        ] do
+      {:ok, pred, alloc} = lowered(relation)
+      linked = Alloc.link(pred, alloc)
+
+      for args <- held ++ others do
+        fact = {relation.name, args}
+        lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, 0}]}, alloc)
+        assert Semantics.valid?(linked, Lay.witness(lay)) == args in held
+        assert match?({:ok, _derivation}, Al.derived(relation, args)) == args in held
+      end
+
+      linked
+    end
+  end
+
+  @doc "No list and no passed relation holds itself, so a clause that says so never holds."
+  @spec nothing_holds_itself() :: [Zkfol.Refusal.t()]
+  example nothing_holds_itself do
+    assert {:ok, pred, _alloc} = lowered(endless())
+    assert {:conj, [{:disj, [_absent]}]} = pred
+    assert {:error, {:unbound_variable, _goals}} = lowered(called_by_itself())
+
+    for relation <- [endless(), called_by_itself()] do
+      assert {:error, {:no_answer, _relation} = refusal} = Al.derived(relation, [7])
+      refusal
+    end
+  end
+
+  # A lowering that does not end takes all the memory there is, so it runs with a heap of its own.
+  @spec lowered(Rel.t()) :: {:ok, Zkfol.Ast.pred(), Alloc.t()} | {:error, Zkfol.Refusal.t()}
+  defp lowered(relation) do
+    {pid, ref} =
+      spawn_monitor(fn ->
+        Process.flag(:max_heap_size, %{size: 20_000_000, kill: true, error_logger: false})
+        exit({:lowered, Phi.compile(relation)})
+      end)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, {:lowered, answer}}, 30_000
+    answer
+  end
+
   defrel ordered_values(x, y) do
     y = x + 1
     x = 1

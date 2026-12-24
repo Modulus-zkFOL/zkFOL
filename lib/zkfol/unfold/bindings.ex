@@ -2,7 +2,7 @@ defmodule Zkfol.Unfold.Bindings do
   @moduledoc """
   I am what unfolding knows about names: each bound name with the term it equals.
 
-      v = t              v is bound to t                v a free name
+      v = t              v is bound to t                v a free name that t does not read
       [h | t] = [i | u]  h = i and t = u
       q = r              holds or not                   both numbers
       v + q = r          v is bound to r - q            q and r numbers
@@ -30,11 +30,11 @@ defmodule Zkfol.Unfold.Bindings do
       {{:var, v}, {:var, w}} ->
         if rank(v) > rank(w), do: Map.put(env, w, {:var, v}), else: Map.put(env, v, {:var, w})
 
-      {{:var, v}, _value} ->
-        bind(v, root(b, env), env)
+      {{:var, v}, value} ->
+        equal(v, b, value, env)
 
-      {_value, {:var, w}} ->
-        bind(w, root(a, env), env)
+      {value, {:var, w}} ->
+        equal(w, a, value, env)
 
       {{:cons, h, t}, {:cons, i, u}} ->
         with env = %{} <- unify(h, i, env), do: unify(t, u, env)
@@ -114,6 +114,26 @@ defmodule Zkfol.Unfold.Bindings do
       is_atom(elem(name, 1)) -> 1
       true -> 0
     end
+  end
+
+  # A free name equals a term. Neither a list nor a passed relation holds itself, so there the
+  # two cannot be equal. A sum may read the name it equals: the name stays free, and the
+  # equation is the lowering's to constrain.
+  @spec equal(Unfold.name(), Term.t(), Term.t(), Unfold.env()) :: Unfold.env() | nil
+  defp equal(v, term, value, env) do
+    case {reads?(term, v, env), value} do
+      {false, _value} -> bind(v, root(term, env), env)
+      {true, {tag, _, _}} when tag in [:cons, :papply] -> nil
+      {true, _sum} -> env
+    end
+  end
+
+  # Whether a term, as written and through the bindings, comes to a name.
+  @spec reads?(Term.t(), Unfold.name(), Unfold.env()) :: boolean()
+  defp reads?(term, name, env) do
+    Enum.any?(Term.names(term), fn v ->
+      v == name or (is_map_key(env, v) and reads?(env[v], name, env))
+    end)
   end
 
   # A free name v takes a value. When the value is held by a lower-ranked name r, v

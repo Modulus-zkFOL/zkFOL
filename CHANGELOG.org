@@ -46,6 +46,25 @@
   one inside a ~reify~. A natural read through a pointer needs the pointer in
   the trace at every step, as an equation does. Only a predicate written by
   hand has either.
+- A name that only the body of a clause has is a natural, as a parameter is,
+  and so is a sum that a call hands to a relation. The predicate says so of a
+  name that the compiler solves a sum for, and the solver answers in
+  naturals: of ~fee + rest = 100~ it follows that a fee is at most 100. A sum
+  or a product with nothing taken away needs no check. A comparison takes
+  sums as they are.
+- Of a number that it leaves open the solver takes the least that it may be.
+  Where that does not do, ~:number_left_open~ names it, to be made a
+  parameter and handed in.
+- A number may stand on both sides of an equation, as in
+  ~out >= value - out~ or ~b * b = b~.
+- The clauses of a relation have one number of parameters, or its declaration
+  raises. A call with more or fewer arguments is refused by the relation's
+  name.
+- A comparison of numbers that never holds makes a clause that never holds,
+  and no call. A recurrence at its base case keeps its index in the
+  statement. ~reify(a = b)~ compiles.
+- A choice inside a clause, such as ~nth~ makes, takes a bit for each of its
+  selectors over a field, where it took the bits of a number.
 ** Breaking changes
 - ~Zkfol.compile/2~, ~Zkfol.emit/2~ and ~Zkfol.Prover.prove/3~ take Plonky3
   where no prover is named, and it was Zinc+. A statement whose numbers are
@@ -55,9 +74,11 @@
 - A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
   statement bytes, and so has one that reads a row at a computed position.
   So has one with more than 32 cells named at fixed positions, or more than
-  32 public rows or different permutations. A box locked by one has a new
-  commitment. Open a box that is locked already with the version that locked
-  it. Every other rule keeps its bytes.
+  32 public rows or different permutations. So has one in which a name of
+  its own may come below 0, and for a prover over a field one with a choice
+  inside a clause. A box locked by one has a new commitment. Open a box that
+  is locked already with the version that locked it. Every other rule keeps
+  its bytes.
 ** Changes
 - A rule with new statement bytes is about 30% smaller for Zinc+, by the
   median of the 725 in our examples, and the longest benchmark proves in

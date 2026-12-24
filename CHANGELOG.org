@@ -60,6 +60,18 @@
 - The clauses of a relation have one number of parameters, or its declaration
   raises. A call with more or fewer arguments is refused by the relation's
   name.
+- A program has one relation for a name. Two different ones are refused, and
+  the refusal says which modules they are from. The signs are calls too: ~<~
+  calls ~lt~ of ~Zkfol.Prims~.
+- A declaration raises where its module calls a relation by a name that it
+  both declares and imports, as Elixir has it for a function. It raises for
+  the bare name of a variable of Elixir in the body of a clause, too. Write
+  ~^price~ for the value of one.
+- A name is one value in every place of a head: in a list, as the rest of
+  one, and after it. A walk over an array holds a constant that it is handed
+  to that as well.
+- A call by the name of a parameter that holds no relation is refused by the
+  name. Two relations that are passed on compare as the solver has them.
 - A comparison of numbers that never holds makes a clause that never holds,
   and no call. A recurrence at its base case keeps its index in the
   statement. ~reify(a = b)~ compiles.
@@ -74,7 +86,9 @@
 - A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
   statement bytes, and so has one that reads a row at a computed position.
   So has one with more than 32 cells named at fixed positions, or more than
-  32 public rows or different permutations. So has one in which a name of
+  32 public rows or different permutations. So may one that calls a helper
+  whose head has a name in two places, and one that passes a relation where
+  the helper's head has a number. So has one in which a name of
   its own may come below 0, and for a prover over a field one with a choice
   inside a clause. A box locked by one has a new commitment. Open a box that
   is locked already with the version that locked it. Every other rule keeps

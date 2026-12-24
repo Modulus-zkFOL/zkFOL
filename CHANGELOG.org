@@ -52,7 +52,8 @@
 - Every number of a clause is a natural, whether its head has a place for it
   or not, and so is a sum that a call hands to a relation. So
   ~fee + rest = 100~ asks for a fee of at most 100. A sum or a product with
-  nothing taken away needs no check. A comparison takes sums as they are.
+  nothing taken away needs no check. The signs ~<~, ~<=~, ~>~ and ~>=~ take
+  sums as they are, and ~!=~ asks for a natural on both sides.
 - Of a number that it leaves open the solver takes the least that it may be.
   Where that does not do, ~:number_left_open~ names it, to be made a
   parameter and handed in.

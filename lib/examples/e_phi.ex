@@ -399,6 +399,37 @@ defmodule Examples.EPhi do
     statement
   end
 
+  defrel apart(a, b, squared) do
+    squared = reify(a = b)
+  end
+
+  defrel apart_by_a_call(a, b, squared) do
+    apart(a, b, one)
+    squared = one * 1 + reify(1 = 1)
+  end
+
+  defrel more(a, b, v) do
+    v = reify(a > b)
+  end
+
+  @doc "A reified equation is a number, the square of what its sides are apart. A call is none."
+  @spec reified_equations() :: [Statement.t()]
+  example reified_equations do
+    assert {:error, {:unliftable_term, _reified} = refusal} = Phi.compile(more())
+    assert {:error, ^refusal} = Al.derived(more(), [2, 1, :_])
+
+    for relation <- [apart(), apart_by_a_call()], {a, b, squared} <- [{5, 5, 0}, {3, 7, 16}] do
+      {:ok, statement, _trace} =
+        Pipeline.run(EUser.plain(), Statement.of(relation, args: [a, b, :_]))
+
+      assert Derivation.root(Statement.derivation(statement), relation.name) ==
+               {relation.name, [a, b, squared]}
+
+      assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+      statement
+    end
+  end
+
   defrel spanned(n) do
     n = len
   end

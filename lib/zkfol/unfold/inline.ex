@@ -6,7 +6,8 @@ defmodule Zkfol.Unfold.Inline do
   ### Public API
 
   - `only_clause/5`: the rule for a call that only one clause can match.
-  - `rename/2`: apply a function to every variable of a term or goal.
+  - `rename/2`: apply a function to every variable of a term or goal, and write a reified
+    equation as its number.
   """
 
   alias Zkfol.Ast
@@ -38,7 +39,10 @@ defmodule Zkfol.Unfold.Inline do
     end
   end
 
-  @doc "I apply `fun` to every variable of a term or goal."
+  @doc """
+  I apply `fun` to every variable of a term or goal. A reified equation becomes the number that
+  the solver has for it, 0 where the equation holds. A call has none, so I refuse one reified.
+  """
   @spec rename(term(), (Term.t() -> Term.t())) :: term()
   def rename({:var, _} = var, fun), do: fun.(var)
 
@@ -47,6 +51,11 @@ defmodule Zkfol.Unfold.Inline do
 
   def rename({:call, q, args}, fun), do: {:call, rename(q, fun), rename(args, fun)}
   def rename({:papply, p, args}, fun), do: {:papply, p, rename(args, fun)}
+  def rename({:reify, {:eq, a, b}}, fun), do: rename(Ast.arithmetize(Ast.eq(a, b)), fun)
+
+  def rename(reified = {:reify, _call}, _fun),
+    do: throw({:refused, {:unliftable_term, %{term: reified}}})
+
   def rename(terms, fun) when is_list(terms), do: Enum.map(terms, &rename(&1, fun))
   def rename(leaf, _fun), do: leaf
 

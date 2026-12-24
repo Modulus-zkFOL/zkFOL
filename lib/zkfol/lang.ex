@@ -13,6 +13,8 @@ defmodule Zkfol.Lang do
   A program knows a relation by its name alone, so two different ones of one name are refused,
   whatever modules they are from.
   A module calls what it declares or imports, and calling a name that is both raises.
+  A name that only the body of a clause has is a number of the clause's own. `^price` is the
+  value of a variable of Elixir, and the bare name of one in a body raises.
   """
 
   alias Zkfol.Lang.{Rel, Term}
@@ -38,8 +40,8 @@ defmodule Zkfol.Lang do
           node
       end)
 
-    code = clause(name, List.wrap(args), Keyword.get(body, :do, {:__block__, [], []}))
-    quoted = {:quote, [], [[do: code]]}
+    body = Keyword.get(body, :do, {:__block__, [], []})
+    quoted = {:quote, [], [[do: clause(name, List.wrap(args), body, __CALLER__)]]}
 
     quote do
       @lang_clauses {unquote(name), unquote(length(List.wrap(args))), unquote(quoted),
@@ -74,7 +76,9 @@ defmodule Zkfol.Lang do
     clauses = Enum.map(lines(block), &collection/1)
     [{name, _args, _body} | _] = clauses
     arity = arity(name, for({_name, args, _body} <- clauses, do: length(args)))
-    clauses = Enum.map(clauses, fn {^name, head, body} -> clause(name, head, body) end)
+
+    clauses =
+      Enum.map(clauses, fn {^name, head, body} -> clause(name, head, body, __CALLER__) end)
 
     quote do
       %Rel{name: unquote(name), arity: unquote(arity), clauses: unquote(clauses)}
@@ -119,16 +123,17 @@ defmodule Zkfol.Lang do
     end
   end
 
-  defp clause(name, head, body) do
+  defp clause(name, head, body, env) do
     {{head, body}, _} =
       Macro.prewalk({head, body}, 0, fn
         {:_, meta, ctx}, n -> {{:"_gensym#{n}", meta, ctx}, n + 1}
         node, n -> {node, n}
       end)
 
-    head = Enum.map(head, &term(&1, {name, %{}}))
-    scope = {name, Map.new(Term.names(head), &{&1, true})}
-    clause = {head, Enum.map(lines(body), &goal(&1, scope))}
+    head = Enum.map(head, &term(&1, {name, %{}, []}))
+    params = Map.new(Term.names(head), &{&1, true})
+    outer = for var = {own, _ctx} <- Macro.Env.vars(env), not is_map_key(params, own), do: var
+    clause = {head, Enum.map(lines(body), &goal(&1, {name, params, outer}))}
     Macro.escape(clause, unquote: true)
   end
 
@@ -136,7 +141,6 @@ defmodule Zkfol.Lang do
   defp lines(form), do: [form]
 
   defp term({:^, _, [expr]}, _scope), do: {:unquote, [], [expr]}
-  defp term({:len, _, ctx}, _scope) when is_atom(ctx), do: :len
   defp term({:reify, _, [inner]}, scope), do: {:reify, goal(inner, scope)}
   defp term(q, _scope) when is_integer(q), do: q
   defp term(s, scope) when is_binary(s), do: term(String.to_charlist(s), scope)
@@ -154,7 +158,20 @@ defmodule Zkfol.Lang do
   defp term([], _scope), do: nil
   defp term([{:|, _, [h, t]}], scope), do: {:cons, term(h, scope), term(t, scope)}
   defp term([h | t], scope), do: {:cons, term(h, scope), term(t, scope)}
-  defp term({name, _, ctx}, _scope) when is_atom(name) and is_atom(ctx), do: {:var, name}
+
+  # A name that the head does not have is a number of the clause's own. Beside a variable of Elixir
+  # that has the name too, nobody could tell which of the two the author means.
+  defp term({name, _, ctx}, {relation, _params, outer}) when is_atom(name) and is_atom(ctx) do
+    if {name, ctx} in outer do
+      raise(
+        ArgumentError,
+        "#{name} in a clause of #{relation} is a variable of Elixir here; write ^#{name} for " <>
+          "its value, or give the clause's own number another name"
+      )
+    end
+
+    if name == :len, do: :len, else: {:var, name}
+  end
 
   defp term({op, _, [a, b]}, scope) when op in [:+, :*],
     do: {if(op == :+, do: :add, else: :mul), term(a, scope), term(b, scope)}
@@ -184,7 +201,7 @@ defmodule Zkfol.Lang do
   defp goal({{:., _, [callback]}, _, args}, scope),
     do: {:call, term(callback, scope), Enum.map(args, &term(&1, scope))}
 
-  defp goal({callee, _, args}, {_name, params} = scope)
+  defp goal({callee, _, args}, {_name, params, _outer} = scope)
        when is_map_key(params, callee) and is_list(args),
        do: {:call, {:var, callee}, Enum.map(args, &term(&1, scope))}
 
@@ -194,8 +211,8 @@ defmodule Zkfol.Lang do
   defp goal(form, _scope),
     do: raise(ArgumentError, "a goal is an equation or a call, not #{Macro.to_string(form)}")
 
-  defp primitive(name), do: reference({{:., [], [Zkfol.Prims, name]}, [], []}, {nil, %{}})
-  defp reference({self, _, _args}, {self, _params}), do: self
+  defp primitive(name), do: reference({{:., [], [Zkfol.Prims, name]}, [], []}, {nil, %{}, []})
+  defp reference({self, _, _args}, {self, _params, _outer}), do: self
 
   defp reference({callee, meta, _args}, _scope) do
     target = {callee, Keyword.put(meta, :no_parens, true), if(is_atom(callee), do: nil, else: [])}

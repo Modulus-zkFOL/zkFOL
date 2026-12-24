@@ -156,4 +156,56 @@ defmodule Examples.ELang do
     assert {:error, {:no_answer, _}} = Al.derived(Window.open(), [21])
     raised.message
   end
+
+  @doc """
+  The value of a variable stands in a clause as `^price`. The bare name would be a number of the
+  clause's own, so it raises in the shell, in a module and in a function.
+  """
+  @spec a_variable_and_its_value() :: [String.t()]
+  example a_variable_and_its_value do
+    declared = fn price ->
+      shell =
+        quote do
+          rel do
+            sale(value, out, paid) do
+              paid >= unquote(price)
+              value = out + unquote(price)
+            end
+          end
+        end
+
+      module =
+        quote do
+          defmodule Named do
+            use Zkfol
+            price = 5
+            defrel sale(paid), do: paid >= unquote(price)
+          end
+        end
+
+      function =
+        quote do
+          defmodule Made do
+            use Zkfol
+            def sale(price), do: unquote(shell)
+          end
+        end
+
+      [shell, module, function]
+    end
+
+    eval = &Code.eval_quoted(&1, [{{:price, __MODULE__}, 5}], __ENV__)
+
+    messages =
+      for bare <- declared.(quote(do: price)) do
+        raised = assert_raise ArgumentError, fn -> eval.(bare) end
+        assert raised.message =~ "price in a clause of sale is a variable of Elixir here"
+        raised.message
+      end
+
+    [{sale, _variables} | _modules] = Enum.map(declared.(quote(do: ^price)), eval)
+    assert {:ok, _derivation} = Al.derived(sale, [9, 4, 5])
+    assert {:error, {:no_answer, _}} = Al.derived(sale, [9, 5, 4])
+    messages
+  end
 end

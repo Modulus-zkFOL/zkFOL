@@ -130,8 +130,8 @@ defmodule Zkfol.Doubling do
         x > 1
         e = 2 * ee + 0
         r = ^x2 * w + ^(q * x1) * u
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         u = uu * (2 * ww + ^(-p) * uu)
         w = ^q * (uu * uu) + ww * ww
       end
@@ -140,8 +140,8 @@ defmodule Zkfol.Doubling do
         x > 1
         e = 2 * ee + 1
         r = ^x2 * w + ^(q * x1) * u
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         u = ^q * (uu * uu) + ww * ww
         w = ^p * u + ^q * (uu * (2 * ww + ^(-p) * uu))
       end
@@ -158,8 +158,8 @@ defmodule Zkfol.Doubling do
       kernel(x, u, w, e, r) do
         x > 1
         e = 2 * ee + 0
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         mod(uu * (2 * ww + ^(p * mod) + ^(-p) * uu), ^mod, u)
         mod(^q * (uu * uu) + ww * ww, ^mod, w)
         mod(^x2 * w + ^(q * x1) * u, ^mod, r)
@@ -168,8 +168,8 @@ defmodule Zkfol.Doubling do
       kernel(x, u, w, e, r) do
         x > 1
         e = 2 * ee + 1
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         mod(^q * (uu * uu) + ww * ww, ^mod, u)
         mod(^p * u + ^q * (uu * (2 * ww + ^(p * mod) + ^(-p) * uu)), ^mod, w)
         mod(^x2 * w + ^(q * x1) * u, ^mod, r)

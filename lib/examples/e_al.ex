@@ -60,29 +60,37 @@ defmodule Examples.EAl do
     source
   end
 
-  @doc "An arithmetic argument stays an AL term; an explicit equation supplies its value."
-  @spec arithmetic_arguments() :: [Query.outcome()]
+  defrel unnamed(x, v) do
+    tab(x + 1, v)
+  end
+
+  defrel named(x, v) do
+    x1 = x + 1
+    tab(x1, v)
+  end
+
+  defrel listed(x, v) do
+    nth(1, [x + 1, 1], x1)
+    tab(x1, v)
+  end
+
+  defrel carried(x, v) do
+    each([v], tab(x + 1))
+  end
+
+  defrel squared(x, v) do
+    v = y * y + 36
+    y = x
+  end
+
+  @doc """
+  An argument is the number that a sum comes to, with a name for it or without one, in a list
+  or with a relation that is passed on. A sum takes a product of names before either is known.
+  """
+  @spec arithmetic_arguments() :: [Query.answer()]
   example arithmetic_arguments do
-    expression =
-      rel do
-        expression(x, v) do
-          tab(x + 1, v)
-        end
-      end
-
-    evaluated =
-      rel do
-        evaluated(x, v) do
-          x1 = x + 1
-          tab(x1, v)
-        end
-      end
-
-    for {relation, expected} <- [{expression, :exhausted}, {evaluated, {:ok, [2, 40]}}] do
-      {:ok, query} = Query.open(relation, [2, :_], [])
-      answer = Query.next(query)
-      Query.close(query)
-      assert answer == expected
+    for relation <- [unnamed(), named(), listed(), carried(), squared()] do
+      assert [[2, 40] = answer | _others] = Enum.to_list(Zkfol.stream(relation, [2, :_]))
       answer
     end
   end

@@ -10,6 +10,10 @@ defmodule Zkfol.Uair.Split do
   more is asked of a selector, not even that it is 0 or 1, and an atom costs one degree more
   than its own, however many branches stand beside it.
 
+  Below the top the sum has the selectors beside the one above in it too, so that every such
+  sum comes to 1. No cell is negative, so a prover that bounds its cells sees by that one sum
+  that a bit is enough for each selector in it.
+
   Over the integers an atom is zero exactly where its equation holds. Over a prime field it is
   zero at every multiple of the prime, so a verifier there has to bound the cells until zero is
   the only multiple an atom can reach.
@@ -38,7 +42,7 @@ defmodule Zkfol.Uair.Split do
   @doc "I am `pred` as one polynomial per conjunct, beside its choices, each after the one above."
   @spec polynomials(Ast.pred()) :: {[Ast.ep()], [choice()]}
   def polynomials(pred) do
-    {polys, {choices, _selectors}} = stated(pred, 1, {[], 0})
+    {polys, {choices, _selectors}} = stated(pred, 1, [], {[], 0})
 
     # A predicate the lookups discharge whole still leaves the prover a constraint.
     {if(polys == [], do: [0], else: polys), Enum.reverse(choices)}
@@ -60,31 +64,36 @@ defmodule Zkfol.Uair.Split do
   #                   Private Implementation                 #
   ############################################################
 
-  # `above` multiplies every atom: 1 at the top, and below it the selector of the branch.
-  @spec stated(Ast.pred(), Ast.ep(), {[choice()], non_neg_integer()}) ::
+  # `above` multiplies every atom: 1 at the top, and below it the selector of the branch. With
+  # the selectors `beside` it, and beside those above it, it comes to 1.
+  @spec stated(Ast.pred(), Ast.ep(), [Ast.ep()], {[choice()], non_neg_integer()}) ::
           {[Ast.ep()], {[choice()], non_neg_integer()}}
-  defp stated({:conj, parts}, above, acc),
-    do: Enum.flat_map_reduce(parts, acc, &stated(&1, above, &2))
+  defp stated({:conj, parts}, above, beside, acc),
+    do: Enum.flat_map_reduce(parts, acc, &stated(&1, above, beside, &2))
 
   # Nothing sums an equation here, so its difference stands without a square.
-  defp stated({:eq, t, u}, above, acc),
+  defp stated({:eq, t, u}, above, _beside, acc),
     do: {[Ast.mul(above, Ast.sub(Ast.arithmetize(t), Ast.arithmetize(u)))], acc}
 
-  defp stated({:disj, branches}, above, {choices, count}) do
+  defp stated({:disj, branches}, above, beside, {choices, count}) do
     selected =
       for {branch, j} <- Enum.with_index(branches, 1), do: {{:selector, count + j}, branch}
 
     choice = {above, for({selector, branch} <- selected, do: {selector, Ast.arithmetize(branch)})}
-    sum = selected |> Enum.map(&Ast.cell(elem(&1, 0))) |> Enum.reduce(&Ast.add(&2, &1))
+    selectors = for {selector, _branch} <- selected, do: Ast.cell(selector)
+    sum = Enum.reduce(selectors ++ beside, &Ast.add(&2, &1))
 
     {polys, acc} =
       Enum.flat_map_reduce(
         selected,
         {[choice | choices], count + length(branches)},
-        fn {selector, branch}, acc -> stated(branch, Ast.cell(selector), acc) end
+        fn {selector, branch}, acc ->
+          cell = Ast.cell(selector)
+          stated(branch, cell, List.delete(selectors, cell) ++ beside, acc)
+        end
       )
 
-    {[Ast.sub(sum, above) | polys], acc}
+    {[Ast.sub(sum, 1) | polys], acc}
   end
 
   # `left` is what no branch before has taken of the selector above.

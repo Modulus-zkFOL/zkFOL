@@ -61,6 +61,33 @@ defmodule Examples.EDoubling do
     end
   end
 
+  @doc "A recurrence whose first value is below 0 has no such fact, and the kernel does not count with it."
+  @spec a_recurrence_starts_with_facts() :: Zkfol.Refusal.t()
+  example a_recurrence_starts_with_facts do
+    below =
+      Zkfol.Lang.rel do
+        below(1, -1)
+        below(2, 3)
+
+        below(n, v) do
+          n > 2
+          n1 = n - 1
+          below(n1, a)
+          n2 = n - 2
+          below(n2, b)
+          v = a + b
+        end
+      end
+
+    source = %Statement{rels: [below], args: [3, 2]}
+    assert {:ok, ^source} = Doubling.run(source, [])
+
+    assert {:error, _pass, refusal = {:no_answer, _}, _trace} =
+             Pipeline.run(Pipeline.default(), source)
+
+    refusal
+  end
+
   @doc "I am fibonacci reduced at every step: the source that says what it reduces by."
   @spec fibm_rel(pos_integer()) :: Rel.t()
   def fibm_rel(m \\ @mod) do

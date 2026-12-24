@@ -30,6 +30,8 @@ defmodule Zkfol.Doubling do
          {:ok, [root = %Rel{al: nil, phi: nil} | helpers]} <-
            Zkfol.Program.reached(root, statement.rels),
          {:ok, descriptor} <- Facts.of(root),
+         # A first value below 0 is no fact, and the kernel would count with it.
+         true <- Enum.all?(descriptor.base, fn {at, value} -> at >= 0 and value >= 0 end),
          {:ok, [_root | ^helpers]} <- Zkfol.Program.reached(root, [root]),
          natural? = natural?(descriptor.coefficients),
          true <- descriptor.modulus == nil or natural? do

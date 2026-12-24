@@ -10,6 +10,8 @@ defmodule Zkfol.Lang do
   Calls name constructors; `each(xs, natural())` passes a relation. A head parameter
   `r` is called with `r(x)`.
   A relation's own name refers to itself unless shadowed by a head parameter.
+  A program knows a relation by its name alone, so two different ones of one name are refused,
+  whatever modules they are from.
   """
 
   alias Zkfol.Lang.{Rel, Term}

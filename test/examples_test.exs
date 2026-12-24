@@ -22,6 +22,7 @@ for module <-
         Examples.ENodes,
         Examples.ESudoku,
         Examples.EPassed,
+        Examples.ELang,
         Examples.EFol,
         Examples.EForgery,
         Examples.ESplit,

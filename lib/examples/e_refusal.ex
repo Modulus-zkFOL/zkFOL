@@ -75,6 +75,7 @@ defmodule Examples.ERefusal do
       {:not_solved, %{stage: Zkfol.Derivation}},
       {:read_row_claimed, %{row: 1}},
       {:read_row_outside_witness, %{row: 9}},
+      {:relation_named_twice, %{relation: :lte, modules: [Zkfol.Prims]}},
       {:relation_not_in_scope, %{relation: :nowhere}},
       {:residue, %{answer: [1, {:var, :x}]}},
       {:selection_changes_claim, %{claim: "accepts.cells", row: 2, column: 1}},

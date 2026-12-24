@@ -95,6 +95,13 @@ defmodule Zkfol.Refusal do
   defp said({:relation_not_in_scope, %{relation: name}}),
     do: {:restructure, "the relation #{name} is not in scope"}
 
+  defp said({:relation_named_twice, %{relation: name, modules: modules}}),
+    do:
+      {:restructure,
+       "two relations are called #{name}" <>
+         Enum.map_join(modules, &", one from #{inspect(&1)}") <>
+         ", and a program knows a relation by its name alone; give one of them another name"}
+
   defp said({:read_row_claimed, %{row: row}}),
     do:
       {:restructure,

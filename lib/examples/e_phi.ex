@@ -11,6 +11,7 @@ defmodule Examples.EPhi do
   alias Examples.EUser
   alias Zkfol.Al
   alias Zkfol.Alloc
+  alias Zkfol.Ast
   alias Zkfol.Derivation
   alias Zkfol.Interpretation
   alias Zkfol.Lang.Rel
@@ -374,6 +375,143 @@ defmodule Examples.EPhi do
     assert Interpretation.len(witness) == 1
     assert Semantics.valid?(Statement.pred(statement), witness)
     statement
+  end
+
+  defrel capped(fee, spent, out) do
+    fee + rest = 100
+    spent = out + fee
+  end
+
+  defrel chained(v) do
+    x + 100 = v
+    y = x
+    y + rest = 7
+  end
+
+  defrel offset(v) do
+    v = 7
+    x + 100 = 50
+  end
+
+  defrel nearly(v, o) do
+    v - 5 < o
+  end
+
+  defrel below_ten(d) do
+    d < 10
+  end
+
+  defrel handed(v, o) do
+    below_ten(v - o)
+  end
+
+  defrel handed_in_a_list(v, o) do
+    each([v - 5, o], below_ten())
+  end
+
+  defrel carried(v, o) do
+    each([o], lte(v - 5))
+  end
+
+  defrel next(d, e) do
+    e = d + 1
+  end
+
+  defrel handed_one_below(v) do
+    next(-1, v)
+  end
+
+  defrel listed_first(v) do
+    pair = [v, v - 5]
+    nth(1, pair, v)
+  end
+
+  @doc """
+  A name that the clause is solved for has no cell, nor has a sum that a call hands over. Each is
+  a natural all the same, as a cell is, so the predicate holds where the solver has an answer. A
+  comparison takes sums as they are.
+  """
+  @spec numbers_without_a_cell() :: [Zkfol.Ast.pred()]
+  example numbers_without_a_cell do
+    for {relation, held, others} <- [
+          {capped(), [[40, 1000, 960], [100, 100, 0]], [[101, 1000, 899], [1000, 1000, 0]]},
+          {chained(), [[100], [107]], [[99], [108]]},
+          {offset(), [], [[7]]},
+          {nearly(), [[3, 0], [9, 5]], [[10, 5]]},
+          {handed(), [[7, 7], [16, 7]], [[6, 7], [17, 7]]},
+          {handed_in_a_list(), [[5, 9], [14, 0]], [[4, 9], [15, 0]]},
+          {carried(), [[5, 0], [7, 9]], [[4, 0], [7, 1]]},
+          {handed_one_below(), [], [[0]]},
+          {listed_first(), [[5], [9]], [[4]]}
+        ] do
+      {:ok, pred, alloc} = Phi.compile(relation)
+      linked = Alloc.link(pred, alloc)
+
+      for args <- held ++ others do
+        fact = {relation.name, args}
+        lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, 0}]}, alloc)
+        assert Semantics.valid?(linked, Lay.witness(lay)) == args in held
+        assert match?({:ok, _derivation}, Al.derived(relation, args)) == args in held
+      end
+
+      linked
+    end
+  end
+
+  defrel above_five(v) do
+    v = root * root
+    rest = root - 5
+  end
+
+  @doc "So is a name that comes to a sum of others with a cell of their own."
+  @spec a_sum_of_cells() :: Zkfol.Ast.pred()
+  example a_sum_of_cells do
+    {:ok, pred, alloc} = Phi.compile(above_five())
+    linked = Alloc.link(pred, alloc)
+
+    for {root, held} <- [{0, false}, {4, false}, {5, true}, {9, true}] do
+      fact = {:above_five, [root * root]}
+      ran = %Derivation{facts: [fact], clauses: [{fact, 0}], bindings: [{fact, %{root: root}}]}
+      assert Semantics.valid?(linked, Lay.witness(Lay.of(ran, alloc))) == held
+    end
+
+    linked
+  end
+
+  defrel summed(v, fee, out) do
+    total = fee + out
+    v = total * 2 + tip
+    tip = fee * out + 3
+  end
+
+  defrel left_over(v, fee, out) do
+    all = rest + fee
+    rest = v - out
+    more = all + rest
+  end
+
+  defrel stated(v, out) do
+    v >= out
+    rest = v - out
+  end
+
+  @doc """
+  A sum or a product of naturals with nothing taken away is one by itself, and takes no check. A
+  number that others are made of is checked once, and so is one that the clause compares.
+  """
+  @spec checked_once() :: [Zkfol.Ast.pred()]
+  example checked_once do
+    for {relation, checks} <- [{summed(), 0}, {left_over(), 1}, {stated(), 1}] do
+      {:ok, pred, _alloc} = Phi.compile(relation)
+
+      assert checks ==
+               Ast.reduce(pred, 0, fn
+                 {:natural, _sum}, n -> n + 1
+                 _node, n -> n
+               end)
+
+      pred
+    end
   end
 
   defrel three_long(xs) do

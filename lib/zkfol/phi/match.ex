@@ -95,7 +95,7 @@ defmodule Zkfol.Phi.Match do
   defp match({:var, v}, value, walk) do
     case walk.env do
       %{^v => bound} -> equate(bound, value, walk)
-      env -> %{walk | env: Map.put(env, v, value)}
+      env -> Walk.constrain(%{walk | env: Map.put(env, v, value)}, natural(value))
     end
   end
 
@@ -106,6 +106,10 @@ defmodule Zkfol.Phi.Match do
   end
 
   defp match(term, value, walk), do: equate(value(term, walk.env), value, walk)
+
+  # A name is a natural, and so is a cell. A sum is one where the clause says so.
+  @spec natural(value()) :: [Ast.pred()]
+  defp natural(value), do: if(Term.natural?(value), do: [], else: [Ast.natural(value)])
 
   @spec equate(value(), value(), Walk.t()) :: result()
   defp equate(a, a, walk), do: walk

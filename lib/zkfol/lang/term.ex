@@ -54,6 +54,15 @@ defmodule Zkfol.Lang.Term do
     |> Enum.reverse()
   end
 
+  @doc """
+  I say whether a term is a natural because its leaves are: a sum or a product of them with
+  nothing taken away.
+  """
+  @spec natural?(Zkfol.Ast.poly(term())) :: boolean()
+  def natural?({op, t, u}) when op in [:add, :mul], do: natural?(t) and natural?(u)
+  def natural?(q) when is_integer(q), do: q >= 0
+  def natural?(_leaf), do: true
+
   @doc "I say whether a term is a sequence: a bracket or the empty one."
   @spec sequence?(term()) :: boolean()
   def sequence?(nil), do: true

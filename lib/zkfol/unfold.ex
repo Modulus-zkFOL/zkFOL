@@ -84,12 +84,16 @@ defmodule Zkfol.Unfold do
 
   @type program :: [{key(), [Clause.t()]}]
 
-  @typedoc "What unfolding leaves. `{:known, a, b}` is an equation the next pass may assume."
+  @typedoc """
+  What unfolding leaves. `{:known, a, b}` is an equation the next pass may assume, and
+  `{:handed, terms}` what a call hands to a relation whose numbers are naturals.
+  """
   @type item ::
           Call.t()
           | Primitive.t()
           | {:eq, Term.t(), Term.t()}
           | {:known, Term.t(), Term.t()}
+          | {:handed, [Term.t()]}
 
   @type env :: %{name() => Term.t()}
   @type ctx :: %{scope: %{atom() => Rel.t()}, key: key(), root?: boolean()}
@@ -222,14 +226,15 @@ defmodule Zkfol.Unfold do
     {items, unfolded, replaced_by} = Enum.find_value(call_rules(), apply)
     {more, unfolded} = goals(replaced_by, unfolded, path, ctx)
     name = rel.name
+    handed = if Rel.compares?(rel), do: [], else: [{:handed, args}]
 
     # When what replaced the call still calls the relation, the call is made instead:
     # the caller would pay for the unfolded steps and for the member.
     if Enum.any?(more, &match?(%Call{member: {^name, _handed}, at: :pointer}, &1)) do
       {call, env, []} = member_call(rel, args, env, path, ctx)
-      {call, env, [name | called]}
+      {handed ++ call, env, [name | called]}
     else
-      {items ++ more, unfolded, [name | called]}
+      {handed ++ items ++ more, unfolded, [name | called]}
     end
   end
 

@@ -58,6 +58,10 @@
   parameter and handed in.
 - A number may stand on both sides of an equation, as in
   ~out >= value - out~ or ~b * b = b~.
+- A fact rests on facts that stand lower. So a relation that calls itself
+  without coming to something smaller proves no more than its clauses do.
+  Where calls can come round, a statement has a row more and a comparison
+  for each of them.
 - A clause may hand over a sum before the line, or the call, that says what
   its parts are.
 - The clauses of a relation have one number of parameters, or its declaration

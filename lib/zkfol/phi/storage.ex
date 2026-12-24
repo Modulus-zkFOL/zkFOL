@@ -28,6 +28,7 @@ defmodule Zkfol.Phi.Storage do
     field(:slots, [Zkfol.Alloc.Slot.t()])
     field(:banks, [Zkfol.Alloc.Bank.t()])
     field(:steps, {non_neg_integer(), integer()} | nil)
+    field(:circle, non_neg_integer() | nil)
   end
 
   @typedoc """
@@ -46,15 +47,61 @@ defmodule Zkfol.Phi.Storage do
   @spec of(Unfold.program(), %{atom() => Rel.t()}, [term()]) :: %{Unfold.key() => Interface.t()}
   def of(program = [{root = {relation, _handed}, _clauses} | _], scope, args) do
     kinds = kinds(program, root, args)
+    circles = circles(program)
 
     {interfaces, _taken} =
       Enum.map_reduce(program, [], fn {key = {name, _handed}, _clauses}, taken ->
         candidates = [name | for(i <- 2..(length(taken) + 2), do: :"#{name}#{i}")]
         member = Enum.find(candidates, &(&1 not in taken))
-        {{key, interface(key, member, scope[name], kinds, relation)}, [member | taken]}
+        interface = interface(key, member, scope[name], kinds, relation)
+        {{key, ranked(interface, circles[key])}, [member | taken]}
       end)
 
     Map.new(interfaces)
+  end
+
+  # Where calls can come round, each fact has the height it stands at in a row of its own, and
+  # `Zkfol.Phi` holds a call in the circle to a fact that stands lower.
+  @spec ranked(Interface.t(), non_neg_integer() | nil) :: Interface.t()
+  defp ranked(interface, nil), do: interface
+
+  defp ranked(interface = %Interface{slots: slots}, circle) do
+    height = %Slot{
+      name: :"height'",
+      allocation: {:cell, height(interface)},
+      source: %Source{binding: :height}
+    }
+
+    %{interface | circle: circle, slots: slots ++ [height]}
+  end
+
+  @doc "I am the row that has the heights of a member's facts."
+  @spec height(Interface.t()) :: Ast.row_ref()
+  def height(%Interface{name: name}), do: {name, {:param, :"height'"}}
+
+  # The members that call each other in a circle, each with the number of its circle. A walk that
+  # only goes back a column ends at the first one by itself.
+  @spec circles(Unfold.program()) :: %{Unfold.key() => non_neg_integer()}
+  defp circles(program) do
+    calls =
+      for {key, clauses} <- program, %Clause{calls: calls} <- clauses, c <- calls, do: {key, c}
+
+    graph = :digraph.new()
+
+    try do
+      for {key, _clauses} <- program, do: :digraph.add_vertex(graph, key)
+      for {key, call} <- calls, do: :digraph.add_edge(graph, key, call.member)
+
+      for {circle, i} <- Enum.with_index(:digraph_utils.cyclic_strong_components(graph)),
+          Enum.any?(calls, fn {k, c} ->
+            c.at == :pointer and k in circle and c.member in circle
+          end),
+          key <- circle,
+          into: %{},
+          do: {key, i}
+    after
+      :digraph.delete(graph)
+    end
   end
 
   @spec interface(Unfold.key(), atom(), Rel.t(), %{holder() => kind()}, atom()) :: Interface.t()
@@ -92,7 +139,8 @@ defmodule Zkfol.Phi.Storage do
         Enum.find_value(
           Enum.with_index(handed),
           &(match?({{:bank, _, _}, _k}, &1) && {elem(&1, 1), -1})
-        )
+        ),
+      circle: nil
     }
   end
 

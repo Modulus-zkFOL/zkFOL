@@ -193,7 +193,7 @@ defmodule Zkfol.Phi do
          walk = %Walk{} <-
            if(Enum.any?(clause.relations, &is_map_key(walk.env, &1)), do: :dead, else: walk),
          walk = %Walk{} <- Walk.each(lists, walk, equal),
-         walk = Enum.reduce(clause.calls, walk, &call(&1, &2, storage)),
+         walk = Enum.reduce(clause.calls, walk, &call(&1, &2, interface, storage)),
          walk = %Walk{} <- Match.matches(names, walk),
          walk = %Walk{} <- Walk.each(equations, walk, equal),
          walk = %Walk{} <- Match.matches(sums, walk) do
@@ -211,14 +211,16 @@ defmodule Zkfol.Phi do
   defp stored(terms, values),
     do: for({term, value} <- Enum.zip(terms, values), value != nil, do: {term, value})
 
-  # The callee is present at the call's address.
-  @spec call(Call.t(), Walk.t(), storage()) :: Walk.t()
-  defp call(%Call{source: source, member: key, at: at}, walk, storage) do
-    %Interface{name: callee} = Map.fetch!(storage, key)
+  # The callee is present at the call's address, and lower than the caller where the two are in a
+  # circle of calls.
+  @spec call(Call.t(), Walk.t(), Interface.t(), storage()) :: Walk.t()
+  defp call(%Call{source: source, member: key, at: at}, walk, caller, storage) do
+    called = %Interface{name: callee} = Map.fetch!(storage, key)
     {address = {:at, base, m, a}, slots} = address(at, callee, source, walk)
     site = %Site{callee: callee, address: address, source: source}
     walk = %{walk | sites: [site | walk.sites], slots: slots ++ walk.slots}
-    Walk.constrain(walk, [Ast.eq(Ast.at({:in, callee}, base, m, a), 1)])
+    present = Ast.eq(Ast.at({:in, callee}, base, m, a), 1)
+    Walk.constrain(walk, [present | lower(caller, called, address)])
   end
 
   # The arguments of a call beside its callee's parameters at the call's address. A walk passes
@@ -229,6 +231,17 @@ defmodule Zkfol.Phi do
     {address, _slots} = address(at, callee, source, walk)
     for {arg, value} <- stored(args, values), do: {arg, Match.frame(value, address)}
   end
+
+  # In a circle of calls the callee's fact stands lower than the caller's. Else two facts could each
+  # rest on the other.
+  @spec lower(Interface.t(), Interface.t(), Ast.address()) :: [Ast.pred()]
+  defp lower(%Interface{circle: i} = caller, %Interface{circle: i} = called, {:at, base, m, a})
+       when i != nil do
+    below = Ast.add(Ast.at(Storage.height(called), base, m, a), 1)
+    [Ast.natural(Ast.add(Ast.cell(Storage.height(caller)), Ast.mul(below, -1)))]
+  end
+
+  defp lower(_caller, _called, _address), do: []
 
   # The callee's column: named by a pointer cell of the call, the first column of a walk,
   # or one column back inside a walk.

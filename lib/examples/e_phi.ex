@@ -8,6 +8,7 @@ defmodule Examples.EPhi do
 
   alias Examples.EAl
   alias Examples.EAlloc
+  alias Examples.EAst
   alias Examples.EUser
   alias Zkfol.Al
   alias Zkfol.Alloc
@@ -29,6 +30,75 @@ defmodule Examples.EPhi do
 
   defrel local_calls(x, y) do
     each([x, y], local_factor())
+  end
+
+  defrel ones(0, 0)
+
+  defrel ones(n, c) do
+    n = 2 * h + r
+    r < 2
+    ones(h, d)
+    c = d + r
+  end
+
+  defrel ones_at_least(n, least) do
+    ones(n, c)
+    c >= least
+  end
+
+  @doc """
+  I am a count of the ones in a number. Its last step calls nothing smaller, since 0 is half of 0, so
+  a fact could name itself as the one it came from: 0 with a one too many. All the others would stand
+  on it, up to 7 with four ones. A fact stands higher than those that it rests on, so none is as high
+  as itself, and the matrix is refused whatever heights it has.
+  """
+  @spec no_fact_rests_on_itself() :: Statement.t()
+  example no_fact_rests_on_itself do
+    {:ok, statement, _trace} =
+      Pipeline.run(EUser.plain(), %Statement{rels: [ones_at_least()], args: [7, 3]})
+
+    {pred, lay} = {Statement.pred(statement), Statement.lay(statement)}
+    assert Semantics.valid?(pred, Statement.witness(statement))
+
+    step = fn n, c, from ->
+      {{:ones, [n, c]}, [{:ones, from}],
+       %{n: n, c: c, h: div(n, 2), r: rem(n, 2), d: c - rem(n, 2)}}
+    end
+
+    ran = [
+      step.(0, 1, [0, 1]),
+      step.(1, 2, [0, 1]),
+      step.(3, 3, [1, 2]),
+      step.(7, 4, [3, 3]),
+      {{:ones_at_least, [7, 4]}, [{:ones, [7, 4]}], %{n: 7, least: 4, c: 4}}
+    ]
+
+    circular = %Derivation{
+      facts: for({fact, _from, _names} <- ran, do: fact),
+      consumed: for({fact, from, _names} <- ran, do: {fact, from}),
+      clauses:
+        for(
+          {fact = {name, _}, _from, _names} <- ran,
+          do: {fact, if(name == :ones, do: 1, else: 0)}
+        ),
+      bindings: for({fact, _from, names} <- ran, do: {fact, names})
+    }
+
+    forged = circular |> Lay.of(lay.alloc) |> Lay.witness()
+    heights = Alloc.row(lay.alloc, {:ones, {:param, :"height'"}})
+    columns = 1..Interpretation.len(forged)
+
+    for a <- 0..5, b <- -1..1 do
+      raised =
+        Enum.reduce(columns, forged, fn x, forged ->
+          EAst.tamper(forged, heights, x, a + b * x)
+        end)
+
+      refute Semantics.valid?(pred, raised)
+    end
+
+    refute Semantics.valid?(pred, forged)
+    statement
   end
 
   defrel total([], sum, sum)

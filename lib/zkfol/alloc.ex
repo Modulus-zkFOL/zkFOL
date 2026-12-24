@@ -34,12 +34,13 @@ defmodule Zkfol.Alloc do
 
   @typedoc """
   What a source reads off a fact: an argument, a fixed argument of the relation passed as
-  an argument, or a variable of the clause that established it.
+  an argument, a variable of the clause that established it, or how high it stands on others.
   """
   @type binding ::
           {:argument, non_neg_integer()}
           | {:fixed, non_neg_integer(), non_neg_integer()}
           | {:variable, atom()}
+          | :height
 
   defmodule Source do
     @moduledoc """

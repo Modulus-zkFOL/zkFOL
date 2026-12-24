@@ -35,7 +35,8 @@ defmodule Zkfol.Derivation do
       |> Enum.flat_map(&walk(&1, names, store))
 
     facts = nodes |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    digested = Map.new(nodes)
+    # The first instance of a fact is done before anything that stands on it.
+    digested = nodes |> Enum.reverse() |> Map.new()
     ran = for fact <- facts, do: {fact, Map.fetch!(digested, fact)}
 
     %__MODULE__{

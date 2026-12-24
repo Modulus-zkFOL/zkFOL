@@ -72,7 +72,8 @@
   one, and after it. A walk over an array holds a constant that it is handed
   to that as well.
 - A call by the name of a parameter that holds no relation is refused by the
-  name. Two relations that are passed on compare as the solver has them.
+  name. Two relations that are passed on compare as the solver has them, and
+  a number is equal to none.
 - A comparison of numbers that never holds makes a clause that never holds,
   and no call. The statement of a recurrence has its index at a base case
   as anywhere else. ~reify(a = b)~ compiles.

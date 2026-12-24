@@ -180,7 +180,10 @@ defmodule Zkfol.Phi do
   defp clause(clause, c, interface, storage) do
     walk = Walk.allocate(%Walk{member: interface.name, clause: c}, clause.own_cells)
 
+    # A parameter that has a cell is a number or a list, and neither is a relation.
     with walk = %Walk{} <- Match.matches(stored(clause.head, interface.values), walk),
+         walk = %Walk{} <-
+           if(Enum.any?(clause.relations, &is_map_key(walk.env, &1)), do: :dead, else: walk),
          walk = %Walk{} <- Walk.each(clause.calls, walk, &call(&1, &2, storage)),
          walk = %Walk{} <-
            Walk.each(clause.equations, walk, fn {a, b}, walk -> Match.equal(a, b, walk) end) do

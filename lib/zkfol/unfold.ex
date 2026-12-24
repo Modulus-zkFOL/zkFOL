@@ -70,13 +70,14 @@ defmodule Zkfol.Unfold do
 
   typedstruct module: Clause, enforce: true do
     @moduledoc """
-    I am an unfolded clause. `banks` are the root arrays it declares and `own_cells` the
-    names that need a cell of their own. The lowering reads the calls, then the equations,
-    then the primitives.
+    I am an unfolded clause. `banks` are the root arrays it declares, `own_cells` the names
+    that need a cell of their own, and `relations` the head names that it holds to a relation.
+    The lowering reads the calls, then the equations, then the primitives.
     """
     field(:head, [Zkfol.Lang.Term.t()])
     field(:banks, %{atom() => [non_neg_integer()]})
     field(:own_cells, [Zkfol.Unfold.name()])
+    field(:relations, [Zkfol.Unfold.name()])
     field(:calls, [Zkfol.Unfold.Call.t()])
     field(:equations, [{Zkfol.Lang.Term.t(), Zkfol.Lang.Term.t()}])
     field(:primitives, [Zkfol.Unfold.Primitive.t()])

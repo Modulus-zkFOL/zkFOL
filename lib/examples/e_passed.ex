@@ -92,6 +92,35 @@ defmodule Examples.EPassed do
     end
   end
 
+  defrel capped(x, _y) do
+    x = gte(10)
+  end
+
+  defrel capped(x, x)
+
+  @doc """
+  I am a number that a line sets equal to a relation. A number is never one, so the clause with that
+  line does not hold, and neither the solver nor the predicate answers by it.
+  """
+  @spec a_number_is_no_relation() :: Lay.t()
+  example a_number_is_no_relation do
+    {:ok, pred, alloc} = Phi.compile(capped(), nil, [5, 7])
+
+    laid = fn args, clause ->
+      fact = {:capped, args}
+      Lay.of(%Derivation{facts: [fact], clauses: [{fact, clause}]}, alloc)
+    end
+
+    holds? = &Semantics.valid?(Alloc.link(pred, alloc), Lay.witness(laid.(&1, &2)))
+
+    assert {:error, {:no_answer, _}} = Al.derived(capped(), [5, 7])
+    for clause <- [0, 1], do: refute(holds?.([5, 7], clause))
+
+    assert {:ok, _derivation} = Al.derived(capped(), [7, 7])
+    assert holds?.([7, 7], 1)
+    laid.([7, 7], 1)
+  end
+
   defrel counted(xs) do
     each(xs, natural())
   end

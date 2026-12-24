@@ -44,11 +44,11 @@ defmodule Zkfol.Unfold.Solve do
     subst = &substitute(&1, solved, matched)
 
     # A name bound to a relation only says which relation its calls name.
-    stored =
-      for {v, term} <- Enum.sort(solved),
-          readable?(v, matched),
-          not match?({:papply, _, _}, term),
-          do: {{:var, v}, subst.(term)}
+    {relations, stored} =
+      for({v, term} <- Enum.sort(solved), readable?(v, matched), do: {{:var, v}, term})
+      |> Enum.split_with(&match?({_v, {:papply, _, _}}, &1))
+
+    stored = for {v, term} <- stored, do: {v, subst.(term)}
 
     calls = for call <- calls, do: %{call | args: Enum.map(call.args, subst)}
     primitives = for prim = %Primitive{} <- items, do: %{prim | args: Enum.map(prim.args, subst)}
@@ -80,6 +80,7 @@ defmodule Zkfol.Unfold.Solve do
       head: head,
       banks: Array.banks(env),
       own_cells: numbers |> Enum.uniq() |> Enum.reject(&readable?(&1, matched)),
+      relations: for({{:var, v}, _relation} <- relations, do: v),
       calls: calls,
       equations: Enum.sort_by(stored, &equation_order/1) ++ equations,
       primitives: primitives

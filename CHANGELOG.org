@@ -49,12 +49,10 @@
   one inside a ~reify~. A natural read through a pointer needs the pointer in
   the trace at every step, as an equation does. Only a predicate written by
   hand has either.
-- A name that only the body of a clause has is a natural, as a parameter is,
-  and so is a sum that a call hands to a relation. The predicate says so of a
-  name that the compiler solves a sum for, and the solver answers in
-  naturals: of ~fee + rest = 100~ it follows that a fee is at most 100. A sum
-  or a product with nothing taken away needs no check. A comparison takes
-  sums as they are.
+- Every number of a clause is a natural, whether its head has a place for it
+  or not, and so is a sum that a call hands to a relation. So
+  ~fee + rest = 100~ asks for a fee of at most 100. A sum or a product with
+  nothing taken away needs no check. A comparison takes sums as they are.
 - Of a number that it leaves open the solver takes the least that it may be.
   Where that does not do, ~:number_left_open~ names it, to be made a
   parameter and handed in.
@@ -76,8 +74,8 @@
 - A call by the name of a parameter that holds no relation is refused by the
   name. Two relations that are passed on compare as the solver has them.
 - A comparison of numbers that never holds makes a clause that never holds,
-  and no call. A recurrence at its base case keeps its index in the
-  statement. ~reify(a = b)~ compiles.
+  and no call. The statement of a recurrence has its index at a base case
+  as anywhere else. ~reify(a = b)~ compiles.
 - A choice inside a clause, such as ~nth~ makes, takes a bit for each of its
   selectors over a field, where it took the bits of a number.
 ** Breaking changes
@@ -86,16 +84,13 @@
   too large for the field is refused by name, and ~prover: :zinc_plus~ takes
   it as before. The options ~export:~ and ~timeout:~ are Zinc+'s own, so they
   need it named.
-- A rule with a comparison, ~natural~, ~mod~ or ~all_distinct~ in it has new
-  statement bytes, and so has one that reads a row at a computed position.
-  So has one with more than 32 cells named at fixed positions, or more than
-  32 public rows or different permutations. So may one that calls a helper
-  whose head has a name in two places, and one that passes a relation where
-  the helper's head has a number. So has one in which a name of
-  its own may come below 0, and for a prover over a field one with a choice
-  inside a clause. A box locked by one has a new commitment. Open a box that
-  is locked already with the version that locked it. Every other rule keeps
-  its bytes.
+- A rule may have new statement bytes. One with a comparison, ~natural~,
+  ~mod~ or ~all_distinct~ in it has, and so has one that reads a row at a
+  computed position, or that has more than 32 cells named at fixed
+  positions, more than 32 public rows or more than 32 different permutations.
+  Of any other, compile it and compare. A box locked by a rule with new bytes
+  has a new commitment. Open a box that is locked already with the version
+  that locked it.
 ** Changes
 - A rule with new statement bytes is about 30% smaller for Zinc+, by the
   median of the 725 in our examples, and the longest benchmark proves in

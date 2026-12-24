@@ -376,6 +376,26 @@ defmodule Examples.EPhi do
     linked
   end
 
+  defrel beside(5, a1, h) do
+    h = a1 + 5
+  end
+
+  @doc "A place of the head without a name goes by its position, and shares it with no other place."
+  @spec a_place_without_a_name() :: Statement.t()
+  example a_place_without_a_name do
+    {:ok, statement, _trace} =
+      Pipeline.run(EUser.plain(), %Statement{rels: [beside()], args: [5, 7, 12]})
+
+    {:ok, opened} = Statement.opened(statement, [1, 2, 3])
+
+    assert [{"beside.a1'", five, 1}, {"in", _, 1}, {"beside.a1", seven, 1}, {"beside.h", _, 1}] =
+             Statement.claims(opened)
+
+    assert five != seven
+    assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+    statement
+  end
+
   defrel alternatives(x, x)
 
   defrel alternatives(x, y) do

@@ -64,6 +64,8 @@
   for each of them.
 - A clause may hand over a sum before the line, or the call, that says what
   its parts are.
+- A name at two places of a head has a cell at each, so the public values of
+  a fact are those that were asked for.
 - The clauses of a relation have one number of parameters, or its declaration
   raises. A call with more or fewer arguments is refused by the relation's
   name.

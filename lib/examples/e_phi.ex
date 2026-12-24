@@ -138,6 +138,38 @@ defmodule Examples.EPhi do
     end
   end
 
+  defrel paid(_due, 0)
+
+  defrel paid(sum, sum) do
+    sum > 1
+    sum = 2 * h + r
+    r < 2
+  end
+
+  @doc """
+  I am a name at two places of a head. Each place has a cell of its own and the two are equal by that
+  clause, so what is made public of a fact is the fact that was asked for, whichever clause it is by.
+  """
+  @spec each_place_has_its_cell() :: [Statement.t()]
+  example each_place_has_its_cell do
+    for args <- [[7, 0], [7, 7]] do
+      {:ok, statement, _trace} =
+        Pipeline.run(EUser.plain(), %Statement{rels: [paid()], args: args})
+
+      {pred, witness} = {Statement.pred(statement), Statement.witness(statement)}
+      assert Semantics.valid?(pred, witness)
+
+      {:ok, opened} = Statement.opened(statement, [1, 2])
+
+      told =
+        for {"paid." <> name, row, x} <- Statement.claims(opened),
+            do: {name, Interpretation.at(witness, row, x)}
+
+      assert told == Enum.zip(["sum", "a2"], args)
+      opened
+    end
+  end
+
   defrel repeated_calls(x, y) do
     local_factor(x)
     local_factor(x)

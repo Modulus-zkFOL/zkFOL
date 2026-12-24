@@ -166,16 +166,16 @@ defmodule Zkfol.Phi.Storage do
 
   defp parameter(nil, _unused, _ref, slot, _root), do: {nil, slot, []}
 
-  # The clause with the most lines names the parameters. The place where it has a number or a list
-  # goes by its position, as a1 or, where the clause has a name a1 itself, as a1', which nobody
-  # can write.
+  # The clause with the most lines names the parameters. The place where it has a number, a list or
+  # a name that an earlier place has goes by its position, as a1 or, where the clause has a name a1
+  # itself, as a1', which nobody can write.
   @spec parameter_names(Rel.t()) :: [atom()]
   defp parameter_names(%Rel{clauses: clauses}) do
     {head, _body} = Enum.max_by(clauses, fn {_head, body} -> length(body) end)
     own = Term.names(head)
 
     for {pattern, k} <- Enum.with_index(head, 1) do
-      case pattern do
+      case pattern in Enum.take(head, k - 1) || pattern do
         {:var, name} -> name
         _pattern -> Enum.find([:"a#{k}", :"a#{k}'"], &(&1 not in own))
       end

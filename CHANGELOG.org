@@ -67,7 +67,8 @@
 - A declaration raises where its module calls a relation by a name that it
   both declares and imports, as Elixir has it for a function. It raises for
   the bare name of a variable of Elixir in the body of a clause, too. Write
-  ~^price~ for the value of one.
+  ~^price~ for the value of one. And it raises where a parameter is handed on
+  with an argument, since a relation may have the name as well.
 - A name is one value in every place of a head: in a list, as the rest of
   one, and after it. A walk over an array holds a constant that it is handed
   to that as well.

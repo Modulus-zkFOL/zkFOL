@@ -7,8 +7,9 @@ defmodule Zkfol.Lang do
   - `defrel/1,2`: declare separate clauses of a module's relation constructor.
   - `rel/1`: construct a relation from a block, with `^` inserting Elixir values.
 
-  Calls name constructors; `each(xs, natural())` passes a relation. A head parameter
-  `r` is called with `r(x)`.
+  Calls name constructors; `each(xs, natural())` passes a relation, and `gte(10)` one with its
+  first argument, so that it holds of an `x` where `10 >= x`. A head parameter `r` is called with
+  `r(x)`, and it is not passed on with an argument.
   A relation's own name refers to itself unless shadowed by a head parameter.
   A program knows a relation by its name alone, so two different ones of one name are refused,
   whatever modules they are from.
@@ -187,6 +188,16 @@ defmodule Zkfol.Lang do
   defp term({:-, _, [a]}, scope), do: {:mul, term(a, scope), -1}
   defp term({:-, _, [a, b]}, scope) when is_integer(b), do: {:add, term(a, scope), -b}
   defp term({:-, _, [a, b]}, scope), do: {:add, term(a, scope), {:mul, term(b, scope), -1}}
+
+  # A parameter would be meant here as often as the relation that has its name.
+  defp term({callee, _, args}, {relation, params, _outer})
+       when is_map_key(params, callee) and is_list(args),
+       do:
+         raise(
+           ArgumentError,
+           "#{callee} is a parameter in a clause of #{relation}, and no relation is passed on " <>
+             "by its name there; call the parameter in a line of its own, or give it another name"
+         )
 
   defp term({_callee, _, args} = call, scope) when is_list(args),
     do: {:papply, reference(call, scope), Enum.map(args, &term(&1, scope))}

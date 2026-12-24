@@ -158,6 +158,34 @@ defmodule Examples.ELang do
   end
 
   @doc """
+  A parameter that holds a relation is called by its name. Handed on with an argument, the name
+  could as well be that of a relation, so it raises where the clause has it for a parameter.
+  """
+  @spec a_parameter_handed_on() :: String.t()
+  example a_parameter_handed_on do
+    declared = fn head ->
+      module =
+        quote do
+          defmodule Capped do
+            use Zkfol
+            defrel cap(k, x), do: x <= k
+
+            defrel all_in(unquote(head), xs) do
+              each(xs, cap(5))
+            end
+          end
+        end
+
+      Code.eval_quoted(module, [], __ENV__)
+    end
+
+    raised = assert_raise ArgumentError, fn -> declared.(quote(do: cap)) end
+    assert raised.message =~ "cap is a parameter in a clause of all_in"
+    assert {{:module, _capped, _code, _}, _variables} = declared.(quote(do: _limit))
+    raised.message
+  end
+
+  @doc """
   The value of a variable stands in a clause as `^price`. The bare name would be a number of the
   clause's own, so it raises in the shell, in a module and in a function.
   """

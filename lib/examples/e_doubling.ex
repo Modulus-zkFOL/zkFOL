@@ -99,6 +99,37 @@ defmodule Examples.EDoubling do
     statement
   end
 
+  @doc "A recurrence that subtracts has its answers in naturals where its kernel goes below 0."
+  @spec a_recurrence_that_subtracts() :: [Statement.t()]
+  example a_recurrence_that_subtracts do
+    steady =
+      Zkfol.Lang.rel do
+        steady(1, 1)
+        steady(2, 1)
+
+        steady(n, v) do
+          n > 2
+          n1 = n - 1
+          steady(n1, a)
+          n2 = n - 2
+          steady(n2, b)
+          v = 2 * b - a
+        end
+      end
+
+    for n <- [3, 7] do
+      source = Statement.of(steady, args: [n, 1])
+      assert {:ok, statement, _} = Pipeline.run(Pipeline.default(), source)
+      assert Zkfol.Derivation.root(Statement.derivation(statement), :steady) == {:steady, [n, 1]}
+      assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+
+      assert {:error, _pass, {:no_answer, _}, _} =
+               Pipeline.run(Pipeline.default(), %{source | args: [n, 2]})
+
+      statement
+    end
+  end
+
   @doc "Guards, shared variables and modular quotients keep the same answer with or without rewriting."
   @spec constrained_recurrences() :: [Statement.t()]
   example constrained_recurrences do

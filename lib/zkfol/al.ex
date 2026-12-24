@@ -72,7 +72,7 @@ defmodule Zkfol.Al do
   def result({:aborted, reason}), do: {:no, reason}
   def result(error), do: Refusal.from_al(error)
 
-  @doc "I run the installed program with tracing and return its first derivation."
+  @doc "I run the installed program with tracing and return its first derivation in naturals."
   @spec derived(target(), [Statement.datum() | :_], keyword()) ::
           {:ok, Derivation.t()} | {:error, Refusal.t()}
   def derived(target, arguments, opts \\ []) do
@@ -225,13 +225,8 @@ defmodule Zkfol.Al do
     {pid, ref} =
       spawn_monitor(fn ->
         Process.flag(:max_heap_size, %{size: heap, kill: true, error_logger: false})
-        names = Map.new(source.rels, &{method(&1.name), {&1.name, &1.arity}})
-
-        result =
-          with {:ok, state} <- invoke(program, source, trace: [:domino], failure: :bare),
-               do: {:ok, Derivation.of(state, names)}
-
-        exit({:derived, result})
+        answer = invoke(program, source, trace: [:domino], failure: :bare)
+        exit({:derived, first(answer, source.rels)})
       end)
 
     receive do
@@ -242,6 +237,40 @@ defmodule Zkfol.Al do
         {:error, {:heap_exhausted, %{said: "the derivation exceeded #{heap} heap words"}}}
     end
   end
+
+  # The first answer in naturals, as every number of a relation is one. An answer that needs a
+  # negative number gives way to the next.
+  defp first({:ok, state}, rels) do
+    methods = Map.new(rels, &{method(&1.name), {&1.name, &1.arity}})
+    derivation = Derivation.of(state, methods)
+
+    numbers =
+      derivation
+      |> own(rels)
+      |> Enum.flat_map(fn {{_, args}, names} -> numbers(args) ++ Map.values(names) end)
+
+    if Enum.any?(numbers, &negative?(&1, state.active_choicepoint.store)),
+      do: state |> AL.next_solution() |> result() |> first(rels),
+      else: {:ok, derivation}
+  end
+
+  defp first(refused, _rels), do: refused
+
+  # The facts of the relations, each with what its clause names. A comparison is left out: it
+  # takes sums as they are, and a sum may be negative.
+  defp own(derivation, rels) do
+    own = for rel <- rels, not Rel.compares?(rel), do: rel.name
+    for fact = {{relation, _args}, _names} <- derivation.bindings, relation in own, do: fact
+  end
+
+  # The numbers that a fact holds, also in a list or carried by a relation that is passed on.
+  defp numbers([head | tail]), do: numbers(head) ++ numbers(tail)
+  defp numbers(%AL.Goal.Compound{args: args}), do: numbers(args)
+  defp numbers([]), do: []
+  defp numbers(number), do: [number]
+
+  # `nil`, for no bound, comes after every number.
+  defp negative?(value, store), do: elem(AL.Var.Bounds.bounds_of(store, value), 1) < 0
 
   defp relations(%Statement{rels: rels}), do: relations(rels)
   defp relations(root = %Rel{}), do: relations([root])

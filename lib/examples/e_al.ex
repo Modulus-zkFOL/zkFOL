@@ -95,6 +95,60 @@ defmodule Examples.EAl do
     end
   end
 
+  defrel change(fee, spent, out) do
+    fee + rest = 100
+    spent = out + fee
+  end
+
+  defrel chained(v) do
+    x + 100 = v
+    y = x
+    y + rest = 7
+  end
+
+  defrel kept(v, out) do
+    v = out + rest
+  end
+
+  defrel kept(_v, out) do
+    out = 7
+  end
+
+  defrel listed_first(v) do
+    nth(1, [v, v - 5], v)
+  end
+
+  @doc """
+  Every number of a relation is a natural, whether its head has a place for it or not, and so is
+  one in a list that a relation is handed. An answer that needs a negative number is none, and
+  the next answer counts.
+  """
+  @spec names_are_naturals() :: [Zkfol.Derivation.t()]
+  example names_are_naturals do
+    for {relation, args} <- [
+          {change(), [101, 1000, 899]},
+          {change(), [1000, 1000, 0]},
+          {chained(), [99]},
+          {chained(), [108]},
+          {kept(), [5, 6]},
+          {listed_first(), [4]}
+        ],
+        do: assert({:error, {:no_answer, _}} = Al.derived(relation, args))
+
+    for {relation, args} <- [
+          {change(), [40, 1000, 960]},
+          {change(), [100, 100, 0]},
+          {chained(), [100]},
+          {chained(), [107]},
+          {kept(), [7, 5]},
+          {kept(), [5, 7]},
+          {listed_first(), [5]}
+        ] do
+      assert {:ok, derivation} = Al.derived(relation, args)
+      derivation
+    end
+  end
+
   defrel odd(1, 1)
 
   defrel odd(x, v) do

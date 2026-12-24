@@ -28,8 +28,14 @@ defmodule Zkfol.Doubling do
            Zkfol.Program.reached(root, statement.rels),
          {:ok, descriptor} <- Facts.of(root),
          {:ok, [_root | ^helpers]} <- Zkfol.Program.reached(root, [root]),
-         true <- descriptor.modulus == nil or natural?(descriptor.coefficients) do
-      rewritten(descriptor, n, List.first(args, :_), named(statement, opts))
+         natural? = natural?(descriptor.coefficients),
+         true <- descriptor.modulus == nil or natural? do
+      case rewritten(descriptor, n, List.first(args, :_), named(statement, opts)) do
+        # The kernel of a recurrence that subtracts may need a negative number where the
+        # recurrence needs none.
+        {:error, {:no_answer, _}} when not natural? -> {:ok, statement}
+        answer -> answer
+      end
     else
       _uncertified -> {:ok, statement}
     end

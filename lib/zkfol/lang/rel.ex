@@ -5,6 +5,7 @@ defmodule Zkfol.Lang.Rel do
   ### Public API
 
   - `name/1`: read a call target's name, leaving variable targets unchanged.
+  - `compares?/1`: whether AL has the relation itself, for sums as they are.
   """
 
   use TypedStruct
@@ -24,4 +25,11 @@ defmodule Zkfol.Lang.Rel do
   @spec name(Zkfol.Lang.Term.name() | {:var, atom()}) :: atom() | {:var, atom()}
   def name(ref) when is_function(ref, 0), do: ref.().name
   def name(name), do: name
+
+  @doc """
+  I say whether AL has the relation itself, as it has the comparisons. Such a relation takes the
+  sums it is handed as they are, over the integers. A number of any other relation is a natural.
+  """
+  @spec compares?(t()) :: boolean()
+  def compares?(%__MODULE__{al: al}), do: is_binary(al)
 end

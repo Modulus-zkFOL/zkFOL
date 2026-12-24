@@ -264,10 +264,13 @@ defmodule Zkfol.Al do
     numbers =
       Enum.flat_map(facts, fn {{_, args}, names} -> numbers(args) ++ Map.values(names) end)
 
-    # The root's come first.
+    # The root's come first. Those of a fact go by the alphabet, and a name for which any number
+    # will do, as _rest, comes last.
+    by_name = fn {name, _value} -> {String.starts_with?("#{name}", "_"), name} end
+
     open =
       for {{relation, _args}, names} <- Enum.reverse(facts),
-          {name, value} <- names,
+          {name, value} <- Enum.sort_by(names, by_name),
           open?(value, store),
           do: {relation, name, value}
 

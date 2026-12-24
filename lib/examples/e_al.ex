@@ -183,6 +183,25 @@ defmodule Examples.EAl do
     refusal
   end
 
+  @doc """
+  The numbers that a clause leaves open are settled by the alphabet, whichever the shell met first,
+  so a question has one answer in every shell. A name with an underscore comes last, since any
+  number will do for it: the least that a part may be leaves a rest that is 3 more, and the least
+  that the rest may be leaves no part.
+  """
+  @spec one_answer_in_every_shell() :: [Zkfol.Lang.Rel.t()]
+  example one_answer_in_every_shell do
+    for {shell, met} <- [{"one", & &1}, {"other", &Enum.reverse/1}] do
+      names = ["#{shell}_part", "_#{shell}_rest"]
+      Enum.each(met.(names), &String.to_atom/1)
+      [part, rest] = for name <- names, do: {:var, String.to_atom(name)}
+      clause = {[], [{:eq, rest, {:add, part, 3}}]}
+      above = %Zkfol.Lang.Rel{name: :above, arity: 0, clauses: [clause]}
+      assert {:ok, _derivation} = Al.derived(above, [])
+      above
+    end
+  end
+
   defrel odd(1, 1)
 
   defrel odd(x, v) do

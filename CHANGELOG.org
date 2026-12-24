@@ -42,6 +42,9 @@
   every product still has to fit it.
 - A rule that names more than 32 cells at fixed positions has one
   commitment. It used to change from one run to the next.
+- A relation has one statement in every shell, and a question one answer. The
+  compiler and the solver take the names of a clause by the alphabet, so a
+  rule with a name of its own in two sums may have new bytes.
 - ~Zkfol.Uair.emit/5~ holds a natural of any read to the trace and refuses
   one inside a ~reify~. A natural read through a pointer needs the pointer in
   the trace at every step, as an equation does. Only a predicate written by

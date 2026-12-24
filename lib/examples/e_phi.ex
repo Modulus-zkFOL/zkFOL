@@ -603,6 +603,41 @@ defmodule Examples.EPhi do
     end
   end
 
+  @doc """
+  A shell orders its atoms by when it met them, and a map of names goes by that. The compiler takes
+  the names of a clause by the alphabet, so a relation has one statement in every shell. Here the
+  names of one clause are met in two orders.
+  """
+  @spec one_statement_in_every_shell() :: Ast.pred()
+  example one_statement_in_every_shell do
+    [one, other] =
+      for {shell, met} <- [{"one", & &1}, {"other", &Enum.reverse/1}] do
+        name = fn part, k -> {:var, String.to_atom("#{shell}_#{part}#{k}")} end
+        for k <- met.(Enum.to_list(10..29)), part <- met.(~w(a b p x y)), do: name.(part, k)
+
+        # Each of a and b can be worked out in two ways, and is a natural if the other is.
+        pairs =
+          for k <- 10..29 do
+            [a, b, p, x, y] = for part <- ~w(a b p x y), do: name.(part, k)
+
+            [
+              {:eq, x, {:add, a, 5}},
+              {:eq, y, {:add, b, 5}},
+              {:eq, a, {:add, b, p}},
+              {:eq, b, {:mul, a, p}}
+            ]
+          end
+
+        head = for k <- 10..29, part <- ~w(p x y), do: name.(part, k)
+        paired = %Rel{name: :paired, arity: 60, clauses: [{head, Enum.concat(pairs)}]}
+        {:ok, pred, alloc} = Phi.compile(paired)
+        Alloc.link(pred, alloc)
+      end
+
+    assert one == other
+    one
+  end
+
   defrel three_long(xs) do
     length(xs, 3)
   end

@@ -34,10 +34,11 @@ defmodule Zkfol.Unfold.Solve do
           do: {a, b}
 
     # A name bound to a sum goes back to being an equation, so `solve_sums/3` can choose
-    # which of its names to solve for.
+    # which of its names to solve for. The names go by the alphabet, since a map has another
+    # order in another shell and a clause has one statement in all of them.
     {sums, bound} = Map.split_with(env, &match?({_v, {op, _, _}} when op in [:add, :mul], &1))
     matched = matched(calls, bound)
-    equations = unsolved ++ for({v, sum} <- sums, do: {{:var, v}, sum})
+    equations = unsolved ++ for({v, sum} <- Enum.sort(sums), do: {{:var, v}, sum})
     {solved, unsolved} = solve_sums(bound, equations, matched)
 
     subst = &substitute(&1, solved, matched)
@@ -113,7 +114,7 @@ defmodule Zkfol.Unfold.Solve do
         {number, for(term <- terms, Term.natural?(term), do: Term.names(term))}
       end)
 
-    for number <- unheld(Map.keys(sums), sums), do: subst.(number)
+    for number <- unheld(Enum.sort(Map.keys(sums)), sums), do: subst.(number)
   end
 
   # A number is a natural once the names of one of its sums are, and so is a name that is not

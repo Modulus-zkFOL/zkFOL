@@ -18,7 +18,10 @@ defmodule Zkfol.Unfold.Inline do
 
   @typep clause :: {[Term.t()], [Term.goal()]}
 
-  @doc "I unfold a call when only one clause's head, equations and guards fit it."
+  @doc """
+  I unfold a call when only one clause's head, equations and guards fit it. Where none does the
+  call never holds, and `0 = 1` says so.
+  """
   @spec only_clause(Rel.t(), [Term.t()], Unfold.env(), [Unfold.step()], Unfold.ctx()) ::
           {[Unfold.item()], Unfold.env(), [Term.goal()]} | nil
   def only_clause(rel, args, env, path, ctx) do
@@ -28,10 +31,10 @@ defmodule Zkfol.Unfold.Inline do
           consistent?(goals, env, path, ctx),
           do: goals
 
-    with true <- length(path) <= @depth, [goals] <- fitting do
-      {[], env, goals}
-    else
-      _none_or_several -> nil
+    case fitting do
+      [] -> {[{:eq, 0, 1}], env, []}
+      [goals] when length(path) <= @depth -> {[], env, goals}
+      _several_or_too_deep -> nil
     end
   end
 

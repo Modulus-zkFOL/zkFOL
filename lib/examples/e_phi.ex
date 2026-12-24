@@ -338,6 +338,44 @@ defmodule Examples.EPhi do
     statement
   end
 
+  defrel rate(1, v), do: v = 5
+  defrel rate(2, v), do: v = 6
+
+  defrel nine_alone(v) do
+    v = 7
+    10 >= 100
+  end
+
+  defrel nine_alone(v) do
+    v = 8
+    rate(3, v)
+  end
+
+  defrel nine_alone(v) do
+    v = 9
+    3 >= 3
+  end
+
+  @doc """
+  A comparison of numbers that never holds makes its clause one that never holds, and so does a
+  call that no clause of its relation can answer. Neither is a relation to call.
+  """
+  @spec calls_without_an_answer() :: Zkfol.Ast.pred()
+  example calls_without_an_answer do
+    {:ok, pred, alloc} = Phi.compile(nine_alone())
+    assert [%Alloc.Member{relation: :nine_alone}] = alloc.members
+    linked = Alloc.link(pred, alloc)
+
+    for {v, clause} <- [{7, 0}, {8, 1}, {9, 2}] do
+      fact = {:nine_alone, [v]}
+      lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, clause}]}, alloc)
+      assert Semantics.valid?(linked, Lay.witness(lay)) == (v == 9)
+      assert match?({:ok, _derivation}, Al.derived(nine_alone(), [v])) == (v == 9)
+    end
+
+    linked
+  end
+
   defrel alternatives(x, x)
 
   defrel alternatives(x, y) do

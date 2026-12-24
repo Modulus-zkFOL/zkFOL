@@ -86,6 +86,12 @@ defmodule Zkfol.Refusal do
   defp said({:unbound_variable, %{goals: goals}}),
     do: {:restructure, "the goals #{inspect(goals)} name a variable no clause binds"}
 
+  defp said({:not_a_relation, %{called: called}}),
+    do:
+      {:restructure,
+       "#{inspect(called)} is called and is no relation; where a parameter has the name of a " <>
+         "relation the call is of the parameter, so give that another name"}
+
   defp said({:number_left_open, %{relation: name, names: names}}),
     do:
       {:restructure,

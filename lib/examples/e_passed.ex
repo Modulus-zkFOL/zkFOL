@@ -462,6 +462,33 @@ defmodule Examples.EPassed do
     end
   end
 
+  defrel moved(value, out, less_a_fee) do
+    less_a_fee(value, 3, out)
+    less_a_fee = 1
+  end
+
+  defrel moved_by_one(value, out, by), do: moved(value, out, by)
+  defrel moved_unsaid(value, out, less_a_fee), do: less_a_fee(value, 3, out)
+  defrel passed_a_number(value, _out, _by), do: each([value], 3)
+
+  @doc """
+  A call by the name of a parameter calls the relation that the parameter holds. One that holds a
+  number may have the name of a relation by mistake, so the refusal says which name is called.
+  """
+  @spec a_parameter_that_is_no_relation() :: [Refusal.t()]
+  example a_parameter_that_is_no_relation do
+    for {relation, called} <- [
+          {moved(), :less_a_fee},
+          {moved_by_one(), :by},
+          {moved_unsaid(), :less_a_fee},
+          {passed_a_number(), 3}
+        ] do
+      assert {:error, {:not_a_relation, %{called: ^called}} = refusal} = Phi.compile(relation)
+      assert {:error, {:no_answer, _relation}} = Al.derived(relation, [7, 4, 1])
+      refusal
+    end
+  end
+
   @doc "The clauses of one relation have one number of parameters, or its declaration raises."
   @spec clauses_have_the_same_parameters() :: [String.t()]
   example clauses_have_the_same_parameters do

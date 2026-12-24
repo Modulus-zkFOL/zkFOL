@@ -63,6 +63,7 @@ defmodule Examples.ERefusal do
       {:no_relations, %{}},
       {:not_a_fact, %{fact: {:script, :self, 8}}},
       {:not_a_recurrence, %{relation: :fib}},
+      {:not_a_relation, %{called: :paid}},
       {:number_left_open, %{relation: :square, names: [:x]}},
       {:obligation_reified, %{obligation: :natural}},
       {:pointer_row_outside_matrix, %{row: 9}},

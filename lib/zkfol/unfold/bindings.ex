@@ -89,18 +89,35 @@ defmodule Zkfol.Unfold.Bindings do
   def bracket(terms) when is_list(terms), do: List.foldr(terms, nil, &{:cons, bracket(&1), &2})
   def bracket(term), do: term
 
-  @doc "I am the relation a call names; a passed relation's fixed arguments go first."
+  @doc """
+  I am the relation a call names; a passed relation's fixed arguments go first. I refuse a name
+  that holds a number or a list.
+  """
   @spec callee(term(), [Term.t()], Unfold.env(), %{atom() => Rel.t()}) :: {Rel.t(), [Term.t()]}
   def callee(q, args, env, scope) do
     {named, args} =
       case resolve(q, env) do
-        {:papply, p, fixed} -> {p, fixed ++ args}
-        {:var, _unbound} -> throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
-        named -> {named, args}
+        {:papply, p, fixed} ->
+          {p, fixed ++ args}
+
+        {:var, {_path, _unbound}} ->
+          throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
+
+        named when is_function(named, 0) or is_map_key(scope, named) ->
+          {named, args}
+
+        _number_or_list ->
+          throw({:refused, {:not_a_relation, %{called: source(q)}}})
       end
 
     {scope |> Map.fetch!(Rel.name(named)) |> Rel.called(length(args)), args}
   end
+
+  # What the source has for a term that a call replaced or qualified: its name, or the term.
+  @spec source(Term.t()) :: atom() | Term.t()
+  defp source({:var, {_path, name}}), do: name
+  defp source({:var, name}), do: name
+  defp source(term), do: term
 
   @doc "I say whether a name has a cell of its own: a head name, or a cell or row name."
   @spec stored?(Unfold.name()) :: boolean()

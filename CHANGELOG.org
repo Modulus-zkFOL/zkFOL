@@ -58,6 +58,8 @@
   parameter and handed in.
 - A number may stand on both sides of an equation, as in
   ~out >= value - out~ or ~b * b = b~.
+- A clause may hand over a sum before the line, or the call, that says what
+  its parts are.
 - The clauses of a relation have one number of parameters, or its declaration
   raises. A call with more or fewer arguments is refused by the relation's
   name.

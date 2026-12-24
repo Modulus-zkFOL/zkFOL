@@ -173,40 +173,61 @@ defmodule Zkfol.Phi do
     }
   end
 
-  # I match the head against the parameters, then compile the calls, the equations and
-  # the primitives in that order.
+  # I match the head against the parameters and open its lists, then compile the calls, the other
+  # equations and the primitives in that order. A sum that a call hands over comes after the
+  # equations, since a name in it may have its value from any of them, or from a later call.
   @spec clause(Unfold.Clause.t(), non_neg_integer(), Interface.t(), storage()) ::
           Walk.t() | :dead
   defp clause(clause, c, interface, storage) do
     walk = Walk.allocate(%Walk{member: interface.name, clause: c}, clause.own_cells)
+    {lists, equations} = Enum.split_with(clause.equations, &opens?(&1, clause.head))
+    equal = fn {a, b}, walk -> Match.equal(a, b, walk) end
+
+    {names, sums} =
+      clause.calls
+      |> Enum.flat_map(&handed(&1, walk, storage))
+      |> Enum.split_with(fn {arg, _value} -> Term.seatable?(arg) end)
 
     # A parameter that has a cell is a number or a list, and neither is a relation.
     with walk = %Walk{} <- Match.matches(stored(clause.head, interface.values), walk),
          walk = %Walk{} <-
            if(Enum.any?(clause.relations, &is_map_key(walk.env, &1)), do: :dead, else: walk),
-         walk = %Walk{} <- Walk.each(clause.calls, walk, &call(&1, &2, storage)),
-         walk = %Walk{} <-
-           Walk.each(clause.equations, walk, fn {a, b}, walk -> Match.equal(a, b, walk) end) do
+         walk = %Walk{} <- Walk.each(lists, walk, equal),
+         walk = Enum.reduce(clause.calls, walk, &call(&1, &2, storage)),
+         walk = %Walk{} <- Match.matches(names, walk),
+         walk = %Walk{} <- Walk.each(equations, walk, equal),
+         walk = %Walk{} <- Match.matches(sums, walk) do
       Enum.reduce(clause.primitives, walk, &primitive/2)
     end
   end
+
+  # Whether an equation says what a list of the head is, by names alone.
+  @spec opens?({Term.t(), Term.t()}, [Term.t()]) :: boolean()
+  defp opens?({name, list = {:cons, _, _}}, head), do: name in head and Term.seatable?(list)
+  defp opens?(_equation, _head), do: false
 
   # Each term with its parameter's value; a parameter without storage is skipped.
   @spec stored([Term.t()], [Match.value() | nil]) :: [{Term.t(), Match.value()}]
   defp stored(terms, values),
     do: for({term, value} <- Enum.zip(terms, values), value != nil, do: {term, value})
 
-  # The callee is present at the call's address, and the arguments are matched against
-  # its parameters there. A walk passes none: it reads the caller's cells directly.
-  @spec call(Call.t(), Walk.t(), storage()) :: Match.result()
-  defp call(%Call{source: source, member: key, args: args, at: at}, walk, storage) do
-    %Interface{name: callee, values: values} = Map.fetch!(storage, key)
+  # The callee is present at the call's address.
+  @spec call(Call.t(), Walk.t(), storage()) :: Walk.t()
+  defp call(%Call{source: source, member: key, at: at}, walk, storage) do
+    %Interface{name: callee} = Map.fetch!(storage, key)
     {address = {:at, base, m, a}, slots} = address(at, callee, source, walk)
     site = %Site{callee: callee, address: address, source: source}
     walk = %{walk | sites: [site | walk.sites], slots: slots ++ walk.slots}
-    walk = Walk.constrain(walk, [Ast.eq(Ast.at({:in, callee}, base, m, a), 1)])
-    there = for {arg, value} <- stored(args, values), do: {arg, Match.frame(value, address)}
-    Match.matches(there, walk)
+    Walk.constrain(walk, [Ast.eq(Ast.at({:in, callee}, base, m, a), 1)])
+  end
+
+  # The arguments of a call beside its callee's parameters at the call's address. A walk passes
+  # none: it reads the caller's cells directly.
+  @spec handed(Call.t(), Walk.t(), storage()) :: [{Term.t(), Match.value()}]
+  defp handed(%Call{source: source, member: key, args: args, at: at}, walk, storage) do
+    %Interface{name: callee, values: values} = Map.fetch!(storage, key)
+    {address, _slots} = address(at, callee, source, walk)
+    for {arg, value} <- stored(args, values), do: {arg, Match.frame(value, address)}
   end
 
   # The callee's column: named by a pointer cell of the call, the first column of a walk,

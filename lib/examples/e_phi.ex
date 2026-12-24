@@ -31,6 +31,43 @@ defmodule Examples.EPhi do
     each([x, y], local_factor())
   end
 
+  defrel total([], sum, sum)
+
+  defrel total(xs, sofar, sum) do
+    xs = [x | rest]
+    total(rest, sofar + x, sum)
+  end
+
+  defrel neighbours(xs) do
+    xs = [a, b]
+    a + 1 != b
+  end
+
+  defrel double(9, 0)
+  defrel double(x, y), do: y = 2 * x
+
+  defrel doubled_later(x, z) do
+    double(y + 1, z)
+    double(x, y)
+  end
+
+  @doc """
+  I am sums that a clause hands over before the line that says what their parts are: a list that a
+  line opens, and a number that a later call gives.
+  """
+  @spec a_sum_waits_for_its_parts() :: [Statement.t()]
+  example a_sum_waits_for_its_parts do
+    for {rel, args} <- [
+          {total(), [[1, 2], 0, 3]},
+          {neighbours(), [[1, 3]]},
+          {doubled_later(), [1, 6]}
+        ] do
+      {:ok, statement, _trace} = Pipeline.run(EUser.plain(), %Statement{rels: [rel], args: args})
+      assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+      statement
+    end
+  end
+
   defrel repeated_calls(x, y) do
     local_factor(x)
     local_factor(x)

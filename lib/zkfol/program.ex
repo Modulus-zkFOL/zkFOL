@@ -26,7 +26,14 @@ defmodule Zkfol.Program do
 
   defp collect([rel | queue], known, seen) do
     known = Map.put(known, rel.name, rel)
-    dependencies = Enum.map(references(rel), &definition(&1, known))
+
+    dependencies =
+      for {tag, ref, given} <- references(rel) do
+        called = definition(ref, known)
+        # A relation that is passed on carries some of its arguments, and is called with the rest.
+        if tag == :papply and given < called.arity, do: called, else: Rel.called(called, given)
+      end
+
     [rel | collect(queue ++ dependencies, known, Map.put(seen, rel.name, true))]
   end
 
@@ -47,7 +54,7 @@ defmodule Zkfol.Program do
       for rel <- rels, do: :digraph.add_vertex(graph, rel.name)
 
       for rel <- rels,
-          ref <- references(rel),
+          {_tag, ref, _given} <- references(rel),
           callee = Rel.name(ref),
           :digraph.vertex(graph, callee) != false,
           do: :digraph.add_edge(graph, rel.name, callee)
@@ -62,8 +69,11 @@ defmodule Zkfol.Program do
     clauses
     |> Enum.flat_map(fn {head, body} -> head ++ body end)
     |> Term.reduce([], fn
-      {tag, ref, _args}, refs when tag in [:call, :papply] and not is_tuple(ref) -> [ref | refs]
-      _node, refs -> refs
+      {tag, ref, args}, refs when tag in [:call, :papply] and not is_tuple(ref) ->
+        [{tag, ref, length(args)} | refs]
+
+      _node, refs ->
+        refs
     end)
     |> Enum.reverse()
     |> Enum.uniq()

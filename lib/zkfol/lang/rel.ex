@@ -4,6 +4,7 @@ defmodule Zkfol.Lang.Rel do
 
   ### Public API
 
+  - `called/2`: the relation a call names, with an argument for each parameter.
   - `name/1`: read a call target's name, leaving variable targets unchanged.
   - `compares?/1`: whether AL has the relation itself, for sums as they are.
   """
@@ -19,6 +20,15 @@ defmodule Zkfol.Lang.Rel do
     # answers without a source derivation.
     field(:phi, {module(), atom()} | nil, default: nil, enforce: false)
     field(:al, String.t() | {:definition, String.t()} | nil, default: nil, enforce: false)
+  end
+
+  @doc "I am the relation that a call names, and refuse one without an argument for each parameter."
+  @spec called(t(), non_neg_integer()) :: t()
+  def called(rel = %__MODULE__{arity: arity}, arity), do: rel
+
+  def called(%__MODULE__{name: name, arity: arity}, arguments) do
+    detail = %{relation: name, parameters: arity, arguments: arguments}
+    throw({:refused, {:arity_mismatch, detail}})
   end
 
   @doc "I read a constructor's relation name, or retain a self name or variable target."

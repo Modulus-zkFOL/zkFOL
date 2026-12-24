@@ -11,6 +11,7 @@ defmodule Examples.EPassed do
   alias Zkfol.{Al, Alloc, Derivation, Lay, Prover}
   alias Zkfol.Phi
   alias Zkfol.Pipeline
+  alias Zkfol.Refusal
   alias Zkfol.Semantics
   alias Zkfol.Statement
 
@@ -357,5 +358,62 @@ defmodule Examples.EPassed do
 
     assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
     statement
+  end
+
+  defrel less_a_fee(value, fee, out) do
+    value = out + fee
+  end
+
+  defrel called_with_two(v), do: less_a_fee(v, 3)
+  defrel called_with_four(v), do: less_a_fee(v, 3, 4, 5)
+  defrel passed_for_two(v), do: each([v], less_a_fee(7))
+  defrel passed_with_four(v), do: each([v], less_a_fee(7, 3, 4, 5))
+
+  @doc """
+  A call has an argument for each parameter of its relation, and so has one by a passed relation
+  together with what that carries. The refusal names the relation and both numbers.
+  """
+  @spec as_many_arguments_as_parameters() :: [Refusal.t()]
+  example as_many_arguments_as_parameters do
+    for {relation, arguments, solved} <- [
+          {called_with_two(), 2, :arity_mismatch},
+          {called_with_four(), 4, :arity_mismatch},
+          {passed_for_two(), 2, :no_answer},
+          {passed_with_four(), 4, :arity_mismatch}
+        ] do
+      refusal =
+        {:arity_mismatch, %{relation: :less_a_fee, parameters: 3, arguments: arguments}}
+
+      assert {:error, ^refusal} = Phi.compile(relation)
+      assert {:error, {^solved, _detail}} = Al.derived(relation, [7])
+      refusal
+    end
+  end
+
+  @doc "The clauses of one relation have one number of parameters, or its declaration raises."
+  @spec clauses_have_the_same_parameters() :: [String.t()]
+  example clauses_have_the_same_parameters do
+    for declared <- [
+          quote do
+            defmodule Unlike do
+              use Zkfol.Lang
+              defrel unlike(a, b), do: a = b
+              defrel unlike(a), do: a = 1
+            end
+          end,
+          quote do
+            rel do
+              unlike(a, b) do
+                a = b
+              end
+
+              unlike(1)
+            end
+          end
+        ] do
+      raised = assert_raise ArgumentError, fn -> Code.eval_quoted(declared, [], __ENV__) end
+      assert raised.message =~ "the clauses of unlike have 2 and 1 parameters"
+      raised.message
+    end
   end
 end

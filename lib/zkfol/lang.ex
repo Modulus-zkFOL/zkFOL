@@ -53,7 +53,7 @@ defmodule Zkfol.Lang do
         def unquote(name)() do
           %Rel{
             name: unquote(name),
-            arity: unquote(clauses |> hd() |> elem(1)),
+            arity: unquote(arity(name, Enum.map(clauses, &elem(&1, 1)))),
             clauses: unquote(Enum.map(clauses, &elem(&1, 2))),
             phi: unquote(Macro.escape(Enum.find_value(clauses, &elem(&1, 3)))),
             al: unquote(Macro.escape(Enum.find_value(clauses, &elem(&1, 4))))
@@ -67,11 +67,27 @@ defmodule Zkfol.Lang do
   @spec rel(keyword()) :: Macro.t()
   defmacro rel(do: block) do
     clauses = Enum.map(lines(block), &collection/1)
-    [{name, args, _body} | _] = clauses
+    [{name, _args, _body} | _] = clauses
+    arity = arity(name, for({_name, args, _body} <- clauses, do: length(args)))
     clauses = Enum.map(clauses, fn {^name, head, body} -> clause(name, head, body) end)
 
     quote do
-      %Rel{name: unquote(name), arity: unquote(length(args)), clauses: unquote(clauses)}
+      %Rel{name: unquote(name), arity: unquote(arity), clauses: unquote(clauses)}
+    end
+  end
+
+  # The clauses of a relation are the ways to satisfy it, so they have the same parameters.
+  defp arity(name, counts) do
+    case Enum.uniq(counts) do
+      [arity] ->
+        arity
+
+      several ->
+        raise(
+          ArgumentError,
+          "the clauses of #{name} have #{Enum.join(several, " and ")} parameters, and a " <>
+            "relation has one number of them"
+        )
     end
   end
 

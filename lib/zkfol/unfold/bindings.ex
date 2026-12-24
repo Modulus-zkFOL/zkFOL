@@ -88,11 +88,14 @@ defmodule Zkfol.Unfold.Bindings do
   @doc "I am the relation a call names; a passed relation's fixed arguments go first."
   @spec callee(term(), [Term.t()], Unfold.env(), %{atom() => Rel.t()}) :: {Rel.t(), [Term.t()]}
   def callee(q, args, env, scope) do
-    case resolve(q, env) do
-      {:papply, p, fixed} -> {Map.fetch!(scope, Rel.name(p)), fixed ++ args}
-      {:var, _unbound} -> throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
-      named -> {Map.fetch!(scope, Rel.name(named)), args}
-    end
+    {named, args} =
+      case resolve(q, env) do
+        {:papply, p, fixed} -> {p, fixed ++ args}
+        {:var, _unbound} -> throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
+        named -> {named, args}
+      end
+
+    {scope |> Map.fetch!(Rel.name(named)) |> Rel.called(length(args)), args}
   end
 
   @doc "I say whether a name has a cell of its own: a head name, or a cell or row name."

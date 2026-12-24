@@ -115,6 +115,11 @@ defmodule Zkfol.Refusal do
   defp said({:arguments_exceed_rows, %{args: args, rows: rows}}),
     do: {:restructure, "#{args} arguments for a relation of #{rows} rows"}
 
+  defp said({:arity_mismatch, %{relation: name, parameters: parameters, arguments: arguments}}),
+    do:
+      {:restructure,
+       "#{name} has #{parameters} parameters and is called with #{arguments} arguments"}
+
   defp said({:residue, %{answer: answer}}),
     do:
       {:restructure,

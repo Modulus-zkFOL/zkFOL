@@ -46,6 +46,7 @@ defmodule Examples.ERefusal do
   def detailed do
     [
       {:arguments_exceed_rows, %{args: 3, rows: 2}},
+      {:arity_mismatch, %{relation: :fib, parameters: 2, arguments: 3}},
       {:beyond_the_rows, %{relation: :fib}},
       {:beyond_the_rows, %{sequence: :xs}},
       {:binding_not_one_cell, %{bindings: 2, opened: ["vest.v"]}},

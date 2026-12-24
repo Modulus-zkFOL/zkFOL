@@ -26,6 +26,24 @@ defmodule Examples.EQuery do
     v = reify(x = len)
   end
 
+  defrel none_makes_three([], _k)
+
+  defrel none_makes_three([x | xs], k) do
+    x + k != 3
+    none_makes_three(xs, k)
+  end
+
+  @doc "A question about a sum has the answer that its proof has."
+  @spec a_sum_is_asked_as_it_is_proved() :: Zkfol.Derivation.t()
+  example a_sum_is_asked_as_it_is_proved do
+    {:ok, query} = Zkfol.eval(none_makes_three(), [[0, 4], 1])
+    Query.close(query)
+    assert {:error, {:no_answer, _}} = Zkfol.eval(none_makes_three(), [[0, 2], 1])
+
+    {:ok, derivation} = Zkfol.Al.derived(none_makes_three(), [[0, 4], 1])
+    derivation
+  end
+
   @doc "A relation handed alone brings its scope; a name no home answers refuses."
   @spec a_lone_relation_brings_its_scope() :: Refusal.t()
   example a_lone_relation_brings_its_scope do

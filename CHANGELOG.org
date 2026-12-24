@@ -68,6 +68,7 @@
   or its name, and it is proved without the shorter kernel then.
 - A name at two places of a head has a cell at each, so the public values of
   a fact are those that were asked for.
+- ~Zkfol.eval/3~ finds the answers of a clause that compares a sum by ~!=~.
 - The clauses of a relation have one number of parameters, or its declaration
   raises. A call with more or fewer arguments is refused by the relation's
   name.

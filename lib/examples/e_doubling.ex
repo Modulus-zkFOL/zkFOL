@@ -12,6 +12,7 @@ defmodule Examples.EDoubling do
   alias Zkfol.Doubling
   alias Zkfol.Interpretation
   alias Zkfol.Lang.Rel
+  alias Zkfol.Log
   alias Zkfol.Pipeline
   alias Zkfol.Semantics
   alias Zkfol.Statement
@@ -31,6 +32,33 @@ defmodule Examples.EDoubling do
     assert Semantics.valid?(Statement.pred(statement), witness)
 
     statement
+  end
+
+  @doc """
+  What an act opens of a recurrence is the recurrence's own, by its place or by its name, and then
+  it is proved as it is. The kernel's parameters have names of their own.
+  """
+  @spec a_recurrence_is_public_as_itself() :: [Statement.t()]
+  example a_recurrence_is_public_as_itself do
+    for {public, told} <- [
+          {[1, 2], [{"fib.x", 10}, {"fib.v", 55}]},
+          {[:x, :v], [{"fib.x", 10}, {"fib.v", 55}]},
+          {[{:fib, :v}], [{"fib.v", 55}]},
+          {[:r], [{"kernel.r", 55}]}
+        ] do
+      ran = Zkfol.emit(EUser.fib(), args: [10, 55], public: public)
+      statement = Log.Run.final_stage(ran)
+      witness = Statement.witness(statement)
+
+      assert told ==
+               for(
+                 {name, row, x} <- Statement.claims(statement),
+                 name != "in",
+                 do: {name, Interpretation.at(witness, row, x)}
+               )
+
+      statement
+    end
   end
 
   @doc "I am fibonacci reduced at every step: the source that says what it reduces by."

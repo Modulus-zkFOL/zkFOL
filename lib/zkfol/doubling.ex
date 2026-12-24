@@ -16,6 +16,8 @@ defmodule Zkfol.Doubling do
   alias Zkfol.Facts
   require Zkfol.Lang
   alias Zkfol.Lang.Rel
+  alias Zkfol.Lang.Term
+  alias Zkfol.Lay
   alias Zkfol.Refusal
   alias Zkfol.Statement
 
@@ -24,7 +26,8 @@ defmodule Zkfol.Doubling do
   @spec run(Statement.t(), keyword()) :: {:ok, Statement.t()} | {:error, Refusal.t()}
   def run(statement = %Statement{rels: [root | _rest], args: [n | args]}, opts)
       when is_integer(n) and length(args) <= 1 do
-    with {:ok, [root = %Rel{al: nil, phi: nil} | helpers]} <-
+    with false <- opts |> Keyword.get(:public, []) |> Enum.any?(&own?(&1, root)),
+         {:ok, [root = %Rel{al: nil, phi: nil} | helpers]} <-
            Zkfol.Program.reached(root, statement.rels),
          {:ok, descriptor} <- Facts.of(root),
          {:ok, [_root | ^helpers]} <- Zkfol.Program.reached(root, [root]),
@@ -46,6 +49,17 @@ defmodule Zkfol.Doubling do
   @impl Zkfol.Pipeline
   @spec verb() :: Zkfol.Pipeline.result()
   def verb, do: :rewrites
+
+  # Whether an act opens a parameter of the recurrence, by its place or by a name that a head has.
+  # The kernel has parameters of its own, so the recurrence is proved as it is then.
+  @spec own?(Lay.opening(), Rel.t()) :: boolean()
+  defp own?({relation, _parameter}, root), do: relation == root.name
+  defp own?({relation, _parameter, _index}, root), do: relation == root.name
+
+  defp own?(parameter, %Rel{clauses: clauses}),
+    do:
+      is_integer(parameter) or
+        Enum.any?(clauses, fn {head, _body} -> parameter in Term.names(head) end)
 
   # A reduced step commits every value as a natural, so its coefficients must be.
   @spec natural?({integer(), integer()}) :: boolean()

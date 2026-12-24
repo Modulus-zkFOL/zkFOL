@@ -129,7 +129,7 @@ defmodule Zkfol do
     args = %Log.Args{statement: statement, entry: entry, opts: opts}
     define = Log.push({:define, name, pipeline, public, args})
 
-    outcome = Pipeline.run(pipeline, statement, basedon: define)
+    outcome = Pipeline.run(pipeline, statement, basedon: define, public: public)
     piped = Log.push({:piped, Pipeline.verdicts(pipeline, statement, outcome)}, define)
 
     settled =

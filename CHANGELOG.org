@@ -108,7 +108,8 @@
 ** Changes
 - A rule with new statement bytes is about 30% smaller for Zinc+, by the
   median of the 725 in our examples, and the longest benchmark proves in
-  about a third less time.
+  about a third less time. Where calls can come round, the heights of the
+  facts come on top of that.
 - The vesting contract compares its amounts with ~>=~ and ~<~, where it went
   through ~mod(e, 4_294_967_296, _)~. Its rule went from 10,585 to 7,117 bytes
   and its proof from 96,417 to about 71,000. As it was written before, its

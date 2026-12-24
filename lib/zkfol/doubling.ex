@@ -59,10 +59,10 @@ defmodule Zkfol.Doubling do
         {:error, {:precedes_base_case, %{n: n, base: start}}}
 
       1 ->
-        trivial(x1, result, opts)
+        trivial(n, x1, result, opts)
 
       2 ->
-        trivial(x2, result, opts)
+        trivial(n, x2, result, opts)
 
       m ->
         build(descriptor, m, result, Keyword.take(opts, [:branch, :heap, :name, :basedon]))
@@ -75,16 +75,17 @@ defmodule Zkfol.Doubling do
 
   defp named(_statement, opts), do: opts
 
-  @spec trivial(integer(), Statement.datum() | :_, keyword()) ::
+  # A base case is one fact, at the index that was asked for.
+  @spec trivial(integer(), integer(), Statement.datum() | :_, keyword()) ::
           {:ok, Statement.t()} | {:error, Refusal.t()}
-  defp trivial(value, result, opts) do
+  defp trivial(n, value, result, opts) do
     one =
       Zkfol.Lang.rel do
-        one(1, ^value)
+        one(^n, ^value)
       end
 
     with {:ok, solved} <-
-           solved(one, [1, result], Keyword.take(opts, [:branch, :heap, :basedon])),
+           solved(one, [n, result], Keyword.take(opts, [:branch, :heap, :basedon])),
          do: {:ok, %Statement{rels: [one], stage: solved}}
   end
 

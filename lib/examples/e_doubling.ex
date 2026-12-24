@@ -77,6 +77,21 @@ defmodule Examples.EDoubling do
     Statement.pred(small)
   end
 
+  @doc "At a base case the statement says the index that was asked for beside its value."
+  @spec a_base_case_keeps_its_index() :: [Statement.t()]
+  example a_base_case_keeps_its_index do
+    [first, second] =
+      for n <- [1, 2] do
+        {:ok, statement, _} = Pipeline.run(doubling(), Statement.of(EUser.fib(), args: [n, 1]))
+        assert Zkfol.Derivation.root(Statement.derivation(statement), :one) == {:one, [n, 1]}
+        assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+        statement
+      end
+
+    refute Semantics.valid?(Statement.pred(first), Statement.witness(second))
+    [first, second]
+  end
+
   @doc "Fibonacci finds a missing input, accepts its answer, and refuses another."
   @spec fibonacci_questions() :: Statement.t()
   example fibonacci_questions do

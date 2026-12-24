@@ -18,6 +18,7 @@ for module <-
         Examples.EAlloc,
         Examples.EArrays,
         Examples.EPhi,
+        Examples.ENames,
         Examples.ENodes,
         Examples.ESudoku,
         Examples.EPassed,

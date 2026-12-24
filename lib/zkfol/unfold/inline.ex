@@ -66,8 +66,9 @@ defmodule Zkfol.Unfold.Inline do
     bind_head(Enum.zip(rename(head, qualify), args), [], rename(body, qualify), path)
   end
 
-  # A head name is replaced by its argument in the body. Any other head pattern, and a
-  # head name that was already replaced, is equated with its argument.
+  # A head name is replaced by its argument in the body, in what is left of the head and in the
+  # equations of the places before it. Any other head pattern, and a head name that was already
+  # replaced, is equated with its argument.
   @spec bind_head([{Term.t(), Term.t()}], [Term.goal()], [Term.goal()], [Unfold.step()]) ::
           [Term.goal()]
   defp bind_head([], equations, body, _path), do: Enum.reverse(equations, body)
@@ -75,7 +76,7 @@ defmodule Zkfol.Unfold.Inline do
   defp bind_head([{{:var, v = {path, _name}}, arg} | rest], equations, body, path) do
     replace = &rename(&1, fn term -> if term == {:var, v}, do: arg, else: term end)
     rest = for {pattern, other} <- rest, do: {replace.(pattern), other}
-    bind_head(rest, equations, replace.(body), path)
+    bind_head(rest, replace.(equations), replace.(body), path)
   end
 
   defp bind_head([{pattern, arg} | rest], equations, body, path),

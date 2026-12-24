@@ -1,8 +1,8 @@
 defmodule Examples.ENames do
   @moduledoc """
-  I am random clauses with names of their own, each read three ways. By its words a clause holds
-  where some natural does for each name. The solver looks for them, and the predicate is what a
-  proof shows.
+  I am random clauses with names of their own and random heads, each read three ways. By its words
+  a clause holds where some natural does for each name, and a head where each name is one value.
+  The solver looks for them, and the predicate is what a proof shows.
   """
 
   use ExExample
@@ -19,6 +19,7 @@ defmodule Examples.ENames do
   alias Zkfol.Phi
   alias Zkfol.Prims
   alias Zkfol.Semantics
+  alias Zkfol.Unfold.Bindings
 
   # The arguments go to 6 and the numbers of a clause to 5, so where some value does for a name
   # there is one that is no more than this.
@@ -63,6 +64,82 @@ defmodule Examples.ENames do
     assert Enum.count(answers) > 2 * Enum.count(answers, &is_nil/1)
     for {relation, _points} <- asked, do: relation
   end
+
+  # What a place of a head is handed: a number, or a list that may have a list in it.
+  @places [:number, [:number], [:number, :number], [[:number], :number]]
+
+  @doc """
+  A hundred heads of three places. A name that a head has more than once is one value, wherever
+  it stands and whichever place comes first: by itself, in a list, or as the rest of one. The
+  predicate is read at up to a hundred points, and the solver at one of each kind.
+  """
+  @spec a_name_is_one_value() :: [Rel.t()]
+  example a_name_is_one_value do
+    :rand.seed(:exsss, 5)
+
+    asked =
+      fn -> for _ <- 1..3, do: Enum.random(@places) end
+      |> Stream.repeatedly()
+      |> Stream.map(fn places ->
+        head = Enum.map(places, &pattern/1)
+        points = Enum.uniq(for _ <- 1..100, do: Enum.map(places, &valued/1))
+        {places, head, Enum.split_with(points, &(matched(head, &1, %{}) != nil))}
+      end)
+      |> Stream.filter(fn {_places, _head, {held, others}} -> held != [] and others != [] end)
+      |> Enum.take(100)
+
+    for {places, head, {held, others}} <- asked do
+      called = %Rel{name: :called, arity: 3, clauses: [{head, []}]}
+      handed = Enum.with_index(places, &named/2)
+      names = List.flatten(handed)
+      call = {:call, :called, Enum.map(handed, &Bindings.bracket/1)}
+      caller = %Rel{name: :caller, arity: length(names), clauses: [{names, [call]}]}
+      {:ok, pred, alloc} = Phi.compile(caller, [called])
+      linked = Alloc.link(pred, alloc)
+
+      for values <- held ++ others do
+        fact = {:caller, List.flatten(values)}
+        lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, 0}]}, alloc)
+        assert Semantics.valid?(linked, Lay.witness(lay)) == values in held
+      end
+
+      for values <- [hd(held), hd(others)] do
+        solved = Al.derived([caller, called], List.flatten(values))
+        assert match?({:ok, _derivation}, solved) == values in held
+      end
+
+      called
+    end
+  end
+
+  # A pattern for what a place is handed: a name or a number, and a name or an end for a rest.
+  defp pattern(:number), do: Enum.random([{:var, :x}, {:var, :y}, 1])
+  defp pattern([]), do: Enum.random([{:var, :rest}, nil])
+
+  defp pattern([first | rest]) do
+    list = {:cons, pattern(first), pattern(rest)}
+    Enum.random([{:var, :rest}, list, list])
+  end
+
+  defp named(:number, at), do: {:var, :"a#{at}"}
+  defp named(list, at), do: for({t, k} <- Enum.with_index(list), do: named(t, "#{at}#{k}"))
+
+  defp valued(:number), do: Enum.random(0..1)
+  defp valued(list), do: Enum.map(list, &valued/1)
+
+  # What the names of a pattern stand for where it takes these values, and nil where it does not.
+  defp matched([], [], names), do: names
+
+  defp matched([t | terms], [value | values], names),
+    do: with(%{} = names <- matched(t, value, names), do: matched(terms, values, names))
+
+  defp matched({:var, name}, value, names),
+    do: if(Map.get(names, name, value) == value, do: Map.put(names, name, value))
+
+  defp matched({:cons, h, t}, [value | rest], names), do: matched([h, t], [value, rest], names)
+  defp matched(nil, [], names), do: names
+  defp matched(q, q, names), do: names
+  defp matched(_term, _value, _names), do: nil
 
   # `y` is a sum of the others, and two goals speak of all four.
   @spec relation() :: Rel.t()

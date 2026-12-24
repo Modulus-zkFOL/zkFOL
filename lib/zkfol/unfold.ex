@@ -138,9 +138,9 @@ defmodule Zkfol.Unfold do
 
       unfolded =
         for {head, body} <- clauses do
-          {parameters, env} = passed(head, handed)
-          env = Map.merge(env, Traversal.rows(head, handed))
-          clause(parameters, qualify_locals(parameters, body), env, ctx)
+          {parameters, equations} = passed(head, handed)
+          body = qualify_locals(parameters, equations ++ body)
+          clause(parameters, body, Traversal.rows(head, handed), ctx)
         end
 
       called = for %Clause{calls: calls} <- unfolded, %Call{member: member} <- calls, do: member
@@ -156,26 +156,26 @@ defmodule Zkfol.Unfold do
   end
 
   # What a parameter is handed decides what is left of it in the head. A constant leaves
-  # nothing. A passed relation leaves its fixed arguments. In both cases the name stands
-  # for what was handed.
-  @spec passed([Term.t()], [handed()]) :: {[Term.t()], env()}
+  # nothing. A passed relation leaves its fixed arguments. In both cases an equation holds what
+  # was handed to what the head has in that place, a name that it may have elsewhere too.
+  @spec passed([Term.t()], [handed()]) :: {[Term.t()], [Term.goal()]}
   defp passed(head, handed) do
     parts =
-      for pair <- Enum.zip(head, handed) do
-        case pair do
-          {{:var, v}, {:fixed, term}} ->
-            {[], %{{[], v} => term}}
+      for {{pattern, handed}, k} <- head |> Enum.zip(handed) |> Enum.with_index(1) do
+        case handed do
+          {:fixed, term} ->
+            {[], [{:eq, pattern, term}]}
 
-          {{:var, r}, {:relation, p, n}} ->
-            fixed = for i <- 1..n//1, do: {:var, :"#{r}.#{i}"}
-            {fixed, %{{[], r} => {:papply, p, fixed}}}
+          {:relation, p, n} ->
+            fixed = for i <- 1..n//1, do: {:var, :"#{k}.#{i}"}
+            {fixed, [{:eq, pattern, {:papply, p, fixed}}]}
 
-          {pattern, _other} ->
-            {[pattern], %{}}
+          _number_or_list ->
+            {[pattern], []}
         end
       end
 
-    {Enum.flat_map(parts, &elem(&1, 0)), Enum.reduce(parts, %{}, &Map.merge(elem(&1, 1), &2))}
+    {Enum.flat_map(parts, &elem(&1, 0)), Enum.flat_map(parts, &elem(&1, 1))}
   end
 
   # I unfold the body until a pass learns nothing new: numbers and array cells found in one

@@ -8,7 +8,7 @@ defmodule Examples.EPassed do
 
   alias Examples.EAst
   alias Examples.EUser
-  alias Zkfol.{Al, Alloc, Derivation, Lay, Prover}
+  alias Zkfol.{Al, Alloc, Ast, Derivation, Lay, Prover}
   alias Zkfol.Phi
   alias Zkfol.Pipeline
   alias Zkfol.Refusal
@@ -358,6 +358,78 @@ defmodule Examples.EPassed do
 
     assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
     statement
+  end
+
+  defrel agreed(f, f, x), do: f(x)
+  defrel agreed_limit(a, b, x), do: agreed(lte(a + 1), lte(b * 2), x)
+  defrel unlike_limits(a, b, x), do: agreed(lte(a), gte(b), x)
+
+  defrel all_of(r, xs), do: each(xs, r)
+
+  defrel within(rs, x) do
+    rs = all_of(r)
+    r.(x)
+  end
+
+  defrel limit_within(a, x), do: within(all_of(lte(a)), x)
+
+  @doc """
+  Two relations that are passed on are equal where they are one with equal arguments, so a clause
+  can read an argument back.
+  """
+  @spec equal_relations() :: [Ast.pred()]
+  example equal_relations do
+    for {relation, held, others} <- [
+          {agreed_limit(), [[5, 3, 6], [1, 1, 9]], [[5, 4, 9], [5, 3, 5]]},
+          {unlike_limits(), [], [[5, 5, 5]]},
+          {limit_within(), [[4, 5], [5, 5]], [[5, 4]]}
+        ] do
+      {:ok, pred, alloc} = Phi.compile(relation)
+      linked = Alloc.link(pred, alloc)
+
+      for args <- held ++ others do
+        fact = {relation.name, args}
+        lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, 0}]}, alloc)
+        assert Semantics.valid?(linked, Lay.witness(lay)) == args in held
+        assert match?({:ok, _derivation}, Al.derived(relation, args)) == args in held
+      end
+
+      linked
+    end
+  end
+
+  defrel chosen(0, 0, _g, _x)
+  defrel chosen(1, f, f, _x)
+  defrel chosen(2, f, _g, x), do: f(x)
+  defrel chosen(3, _f, g, x), do: g(x)
+  defrel chosen_limit(n, a, b, x), do: chosen(n, lte(a), gte(b), x)
+
+  @doc """
+  A call of a relation with several clauses holds each head to the relations that it hands over:
+  none of them is a number, and two different ones are not one. The limits are 0, so what the
+  relations carry is equal to the head's number and to each other.
+  """
+  @spec a_call_compares_relations() :: [Derivation.t()]
+  example a_call_compares_relations do
+    {:ok, pred, alloc} = Phi.compile(chosen_limit())
+    {:ok, derivation} = Al.derived(chosen_limit(), [2, 0, 0, 0])
+    {:chosen, [2 | handed]} = Derivation.root(derivation, :chosen)
+
+    for clause <- 0..3 do
+      {called, root} = {{:chosen, [clause | handed]}, {:chosen_limit, [clause, 0, 0, 0]}}
+
+      ran = %Derivation{
+        facts: [called, root],
+        consumed: [{root, [called]}],
+        clauses: [{called, clause}, {root, 0}]
+      }
+
+      witness = ran |> Lay.of(alloc) |> Lay.witness()
+      solved = Al.derived(chosen_limit(), [clause, 0, 0, 0])
+      assert Semantics.valid?(Alloc.link(pred, alloc), witness) == clause in [2, 3]
+      assert match?({:ok, _derivation}, solved) == clause in [2, 3]
+      ran
+    end
   end
 
   defrel less_a_fee(value, fee, out) do

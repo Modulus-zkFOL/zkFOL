@@ -4,6 +4,7 @@ defmodule Zkfol.Unfold.Bindings do
 
       v = t              v is bound to t                v a free name that t does not read
       [h | t] = [i | u]  h = i and t = u
+      r(t) = r(u)        t = u                          a relation with some of its arguments
       q = r              holds or not                   both numbers
       v + q = r          v is bound to r - q            q and r numbers
 
@@ -38,6 +39,9 @@ defmodule Zkfol.Unfold.Bindings do
 
       {{:cons, h, t}, {:cons, i, u}} ->
         with env = %{} <- unify(h, i, env), do: unify(t, u, env)
+
+      {{:papply, p, fixed}, {:papply, q, others}} ->
+        if Rel.name(p) == Rel.name(q), do: unify(bracket(fixed), bracket(others), env)
 
       {{:add, {:var, v}, q}, r} when is_integer(q) and is_integer(r) ->
         Map.put(env, v, r - q)
@@ -154,9 +158,10 @@ defmodule Zkfol.Unfold.Bindings do
   defp clash?(a, b) when is_integer(a) and is_integer(b), do: true
   defp clash?(a, b), do: shape(a) != nil and shape(b) != nil and shape(a) != shape(b)
 
-  @spec shape(Term.t()) :: :number | :empty | :list | nil
+  @spec shape(Term.t()) :: :number | :empty | :list | :relation | nil
   defp shape(q) when is_integer(q), do: :number
   defp shape(nil), do: :empty
   defp shape({:cons, _, _}), do: :list
+  defp shape({:papply, _, _}), do: :relation
   defp shape(_other), do: nil
 end

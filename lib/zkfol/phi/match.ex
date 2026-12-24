@@ -28,6 +28,7 @@ defmodule Zkfol.Phi.Match do
   alias Zkfol.Phi.{Place, Walk}
   alias Zkfol.Phi.Place.View
   alias Zkfol.Unfold
+  alias Zkfol.Unfold.Bindings
 
   @type value ::
           Ast.term_t()
@@ -78,8 +79,14 @@ defmodule Zkfol.Phi.Match do
   def frame({:node, id}, address), do: {:node, frame(id, address)}
   def frame({:cell, ref}, {:at, base, mul, add}), do: Ast.at(ref, base, mul, add)
 
-  @doc "I constrain `a` and `b` to be equal: the side whose names are all bound is the value."
+  @doc """
+  I constrain `a` and `b` to be equal: the side whose names are all bound is the value. Two
+  relations that are still equated here are one relation, so I equate what they carry.
+  """
   @spec equal(Term.t(), Term.t(), Walk.t()) :: result()
+  def equal({:papply, _relation, fixed}, {:papply, _same, others}, walk),
+    do: equal(Bindings.bracket(fixed), Bindings.bracket(others), walk)
+
   def equal(a, b, walk) do
     if Enum.all?(Term.names(a), &is_map_key(walk.env, &1)),
       do: match(b, value(a, walk.env), walk),

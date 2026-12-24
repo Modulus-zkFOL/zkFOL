@@ -61,6 +61,9 @@ defmodule Zkfol do
   @doc """
   I am the query door: the relation run as AL runs it at `arguments`, `:_` free, the
   query holding its first answer; a binding nothing derives refuses.
+
+  AL counts in integers. So a number that an answer does not show may be negative here, where
+  `compile/2` takes only natural ones.
   """
   @spec eval(Lang.Rel.t() | [Lang.Rel.t()] | Statement.t(), [Statement.datum() | :_], keyword()) ::
           {:ok, Query.t()} | {:error, Refusal.t()}

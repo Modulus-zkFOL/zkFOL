@@ -149,6 +149,40 @@ defmodule Examples.EAl do
     end
   end
 
+  defrel covered(v, sum) do
+    v <= part * 5
+    part + rest = sum
+  end
+
+  defrel square(v) do
+    v = root * root
+  end
+
+  defrel second(v) do
+    nth(2, xs, v)
+  end
+
+  @doc """
+  A number that AL leaves open is the least natural that its bounds allow, and others follow from
+  it. Where that is no answer the refusal names the number, for the author to hand it in. A list
+  with an open rest ends there.
+  """
+  @spec open_numbers() :: Refusal.t()
+  example open_numbers do
+    statement = solved(second(), [7])
+    assert Zkfol.Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+
+    assert {:ok, derivation} = Al.derived(covered(), [11, 100])
+    assert {_fact, names} = List.last(derivation.bindings)
+    assert %{part: 3, rest: 97} = names
+
+    assert {:ok, _derivation} = Al.derived(square(), [0])
+    assert {:error, refusal} = Al.derived(square(), [49])
+    assert refusal == {:number_left_open, %{relation: :square, names: [:root]}}
+    assert Refusal.message(refusal) =~ "root of square"
+    refusal
+  end
+
   defrel odd(1, 1)
 
   defrel odd(x, v) do

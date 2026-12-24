@@ -239,22 +239,59 @@ defmodule Zkfol.Al do
   end
 
   # The first answer in naturals, as every number of a relation is one. An answer that needs a
-  # negative number gives way to the next.
+  # negative number gives way to the next. So does one that comes to nothing with the numbers it
+  # leaves open, and that is the refusal where no other answers.
   defp first({:ok, state}, rels) do
-    methods = Map.new(rels, &{method(&1.name), {&1.name, &1.arity}})
-    derivation = Derivation.of(state, methods)
+    case in_naturals(state, rels) do
+      {:ok, derivation} ->
+        {:ok, derivation}
 
-    numbers =
-      derivation
-      |> own(rels)
-      |> Enum.flat_map(fn {{_, args}, names} -> numbers(args) ++ Map.values(names) end)
-
-    if Enum.any?(numbers, &negative?(&1, state.active_choicepoint.store)),
-      do: state |> AL.next_solution() |> result() |> first(rels),
-      else: {:ok, derivation}
+      refused ->
+        later = state |> AL.next_solution() |> result() |> first(rels)
+        if match?({:ok, _}, later) or match?({:no, _}, refused), do: later, else: refused
+    end
   end
 
   defp first(refused, _rels), do: refused
+
+  # A number that AL leaves open is the least natural that its bounds allow, and others follow
+  # from it.
+  defp in_naturals(state = %AL.JAM.State{active_choicepoint: %{store: store}}, rels) do
+    methods = Map.new(rels, &{method(&1.name), {&1.name, &1.arity}})
+    derivation = Derivation.of(state, methods)
+    facts = own(derivation, rels)
+
+    numbers =
+      Enum.flat_map(facts, fn {{_, args}, names} -> numbers(args) ++ Map.values(names) end)
+
+    # The root's come first.
+    open =
+      for {{relation, _args}, names} <- Enum.reverse(facts),
+          {name, value} <- names,
+          open?(value, store),
+          do: {relation, name, value}
+
+    settled =
+      for {_relation, _name, value} <- open, reduce: store do
+        store -> least(value, store, state.branch)
+      end
+
+    cond do
+      Enum.any?(numbers, &negative?(&1, store)) ->
+        {:no, :negative}
+
+      open == [] ->
+        {:ok, derivation}
+
+      Enum.any?(numbers, &(negative?(&1, settled) or open?(&1, settled))) ->
+        [{relation, _name, _value} | _rest] = open
+        names = for {^relation, name, _value} <- open, uniq: true, do: name
+        {:error, {:number_left_open, %{relation: relation, names: names}}}
+
+      true ->
+        {:ok, Derivation.of(put_in(state.active_choicepoint.store, settled), methods)}
+    end
+  end
 
   # The facts of the relations, each with what its clause names. A comparison is left out: it
   # takes sums as they are, and a sum may be negative.
@@ -271,6 +308,14 @@ defmodule Zkfol.Al do
 
   # `nil`, for no bound, comes after every number.
   defp negative?(value, store), do: elem(AL.Var.Bounds.bounds_of(store, value), 1) < 0
+
+  defp open?(value, store),
+    do: match?(%AL.Var.ConstraintSet{integer: true}, AL.Var.constraint_set(store, value))
+
+  defp least(value, store, branch) do
+    {least, _most} = AL.Var.Bounds.bounds_of(store, value)
+    AL.Var.unify(value, max(least || 0, 0), store, branch) || store
+  end
 
   defp relations(%Statement{rels: rels}), do: relations(rels)
   defp relations(root = %Rel{}), do: relations([root])

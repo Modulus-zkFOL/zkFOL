@@ -86,6 +86,12 @@ defmodule Zkfol.Refusal do
   defp said({:unbound_variable, %{goals: goals}}),
     do: {:restructure, "the goals #{inspect(goals)} name a variable no clause binds"}
 
+  defp said({:number_left_open, %{relation: name, names: names}}),
+    do:
+      {:restructure,
+       "the solver cannot tell what number #{Enum.join(names, " or ")} of #{name} is; make it a " <>
+         "parameter and hand its value in with the arguments"}
+
   defp said({:relation_not_in_scope, %{relation: name}}),
     do: {:restructure, "the relation #{name} is not in scope"}
 

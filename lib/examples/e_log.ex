@@ -106,8 +106,19 @@ defmodule Examples.ELog do
 
     assert_receive %EventBroker.Event{body: %Log.Event{body: {:prove_failed, reason}}}, 1_000
     EventBroker.unsubscribe_me(filter)
+    started_again()
 
     assert {:prover_died, _} = reason
     reason
+  end
+
+  # The supervisor starts another prover in place of the one that stopped, and the examples after
+  # this one ask it.
+  @spec started_again() :: pid()
+  defp started_again do
+    with nil <- Process.whereis(Prover) do
+      Process.sleep(1)
+      started_again()
+    end
   end
 end

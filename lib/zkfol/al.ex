@@ -1,8 +1,9 @@
 defmodule Zkfol.Al do
   @moduledoc """
   I translate FOL clauses to AL methods, install them, and call them with query arguments.
-  Clause bodies run in source order. Terms map directly to AL terms;
-  passed relations are AL compounds carrying their captured arguments.
+  Clause bodies run in source order. Terms map directly to AL terms, but a sum that a call hands
+  over becomes a variable that equals it. Passed relations are AL compounds carrying their
+  captured arguments.
   `len` becomes an AL variable; clauses constrain it with ordinary equations.
 
   ### Public API
@@ -71,7 +72,7 @@ defmodule Zkfol.Al do
   def result({:aborted, reason}), do: {:no, reason}
   def result(error), do: Refusal.from_al(error)
 
-  @doc "I run the installed program with tracing and return its first derivation."
+  @doc "I run the installed program with tracing and return its first derivation in naturals."
   @spec derived(target(), [Statement.datum() | :_], keyword()) ::
           {:ok, Derivation.t()} | {:error, Refusal.t()}
   def derived(target, arguments, opts \\ []) do
@@ -131,9 +132,16 @@ defmodule Zkfol.Al do
     ])
   end
 
-  defp goal({:eq, left, right}), do: [call(:=, [term(left), term(right)])]
+  defp goal({:eq, left, right}) do
+    {left, before} = sum(left)
+    {right, more} = sum(right)
+    before ++ more ++ [call(:=, [left, right])]
+  end
 
-  defp goal({:call, name, args}), do: dispatch(name, Enum.map(args, &term/1) ++ [fresh()])
+  defp goal({:call, name, args}) do
+    {args, before} = values(args)
+    before ++ dispatch(name, args ++ [fresh()])
+  end
 
   defp dispatch({:var, carrier}, args) do
     [name, prefix, supplied] = for _ <- 1..3, do: fresh()
@@ -152,18 +160,54 @@ defmodule Zkfol.Al do
 
   defp dispatch(name, args), do: [call(method(name), [@self | args])]
 
+  # What a call takes for a term, beside the goals that find it. A sum is the number it comes to,
+  # and so is one in a list, or one that a passed relation carries.
+  defp value({:reify, {:eq, left, right}}), do: value(Ast.arithmetize(Ast.eq(left, right)))
+
+  defp value(sum = {op, _, _}) when op in [:add, :mul] do
+    {sum, before} = sum(sum)
+    number = fresh()
+    {number, before ++ [call(:=, [number, sum])]}
+  end
+
+  defp value({:cons, head, tail}) do
+    {[head, tail], before} = values([head, tail])
+    {[head | tail], before}
+  end
+
+  defp value({:papply, name, prefix}) do
+    {prefix, before} = values(prefix)
+    {call(method(name), prefix), before}
+  end
+
+  defp value(term), do: {term(term), []}
+
+  defp values(terms) do
+    {values, before} = terms |> Enum.map(&value/1) |> Enum.unzip()
+    {values, Enum.concat(before)}
+  end
+
+  # AL adds numbers it does not know yet, and waits with a product of two until it knows one. So
+  # such a product stands in a sum as the number it comes to.
+  defp sum({:mul, left, right}) when not is_integer(left) and not is_integer(right) do
+    {factors, before} = values([left, right])
+    product = fresh()
+    {product, before ++ [call(:=, [product, call(:*, factors)])]}
+  end
+
+  defp sum({op, left, right}) when op in [:add, :mul] do
+    {left, before} = sum(left)
+    {right, more} = sum(right)
+    {call(if(op == :add, do: :+, else: :*), [left, right]), before ++ more}
+  end
+
+  defp sum(term), do: value(term)
+
   defp term(n) when is_integer(n), do: n
   defp term(nil), do: []
   defp term(:len), do: var(:len)
   defp term({:var, name}), do: var(name)
-  defp term({:reify, {:eq, left, right}}), do: term(Ast.arithmetize(Ast.eq(left, right)))
-
-  defp term({op, left, right}) when op in [:add, :mul],
-    do: call(if(op == :add, do: :+, else: :*), [term(left), term(right)])
-
   defp term({:cons, head, tail}), do: [term(head) | term(tail)]
-  defp term({:papply, name, prefix}), do: call(method(name), Enum.map(prefix, &term/1))
-
   defp term(term), do: throw({:refused, {:unliftable_term, %{term: term}}})
 
   defp native(nil), do: []
@@ -181,13 +225,8 @@ defmodule Zkfol.Al do
     {pid, ref} =
       spawn_monitor(fn ->
         Process.flag(:max_heap_size, %{size: heap, kill: true, error_logger: false})
-        names = Map.new(source.rels, &{method(&1.name), {&1.name, &1.arity}})
-
-        result =
-          with {:ok, state} <- invoke(program, source, trace: [:domino], failure: :bare),
-               do: {:ok, Derivation.of(state, names)}
-
-        exit({:derived, result})
+        answer = invoke(program, source, trace: [:domino], failure: :bare)
+        exit({:derived, first(answer, source.rels)})
       end)
 
     receive do
@@ -197,6 +236,88 @@ defmodule Zkfol.Al do
       {:DOWN, ^ref, :process, ^pid, _} ->
         {:error, {:heap_exhausted, %{said: "the derivation exceeded #{heap} heap words"}}}
     end
+  end
+
+  # The first answer in naturals, as every number of a relation is one. An answer that needs a
+  # negative number gives way to the next. So does one that comes to nothing with the numbers it
+  # leaves open, and that is the refusal where no other answers.
+  defp first({:ok, state}, rels) do
+    case in_naturals(state, rels) do
+      {:ok, derivation} ->
+        {:ok, derivation}
+
+      refused ->
+        later = state |> AL.next_solution() |> result() |> first(rels)
+        if match?({:ok, _}, later) or match?({:no, _}, refused), do: later, else: refused
+    end
+  end
+
+  defp first(refused, _rels), do: refused
+
+  # A number that AL leaves open is the least natural that its bounds allow, and others follow
+  # from it.
+  defp in_naturals(state = %AL.JAM.State{active_choicepoint: %{store: store}}, rels) do
+    methods = Map.new(rels, &{method(&1.name), {&1.name, &1.arity}})
+    derivation = Derivation.of(state, methods)
+    facts = own(derivation, rels)
+
+    numbers =
+      Enum.flat_map(facts, fn {{_, args}, names} -> numbers(args) ++ Map.values(names) end)
+
+    # The root's come first. Those of a fact go by the alphabet, and a name for which any number
+    # will do, as _rest, comes last.
+    by_name = fn {name, _value} -> {String.starts_with?("#{name}", "_"), name} end
+
+    open =
+      for {{relation, _args}, names} <- Enum.reverse(facts),
+          {name, value} <- Enum.sort_by(names, by_name),
+          open?(value, store),
+          do: {relation, name, value}
+
+    settled =
+      for {_relation, _name, value} <- open, reduce: store do
+        store -> least(value, store, state.branch)
+      end
+
+    cond do
+      Enum.any?(numbers, &negative?(&1, store)) ->
+        {:no, :negative}
+
+      open == [] ->
+        {:ok, derivation}
+
+      Enum.any?(numbers, &(negative?(&1, settled) or open?(&1, settled))) ->
+        [{relation, _name, _value} | _rest] = open
+        names = for {^relation, name, _value} <- open, uniq: true, do: name
+        {:error, {:number_left_open, %{relation: relation, names: names}}}
+
+      true ->
+        {:ok, Derivation.of(put_in(state.active_choicepoint.store, settled), methods)}
+    end
+  end
+
+  # The facts of the relations, each with what its clause names. A comparison is left out: it
+  # takes sums as they are, and a sum may be negative.
+  defp own(derivation, rels) do
+    own = for rel <- rels, not Rel.compares?(rel), do: rel.name
+    for fact = {{relation, _args}, _names} <- derivation.bindings, relation in own, do: fact
+  end
+
+  # The numbers that a fact holds, also in a list or carried by a relation that is passed on.
+  defp numbers([head | tail]), do: numbers(head) ++ numbers(tail)
+  defp numbers(%AL.Goal.Compound{args: args}), do: numbers(args)
+  defp numbers([]), do: []
+  defp numbers(number), do: [number]
+
+  # `nil`, for no bound, comes after every number.
+  defp negative?(value, store), do: elem(AL.Var.Bounds.bounds_of(store, value), 1) < 0
+
+  defp open?(value, store),
+    do: match?(%AL.Var.ConstraintSet{integer: true}, AL.Var.constraint_set(store, value))
+
+  defp least(value, store, branch) do
+    {least, _most} = AL.Var.Bounds.bounds_of(store, value)
+    AL.Var.unify(value, max(least || 0, 0), store, branch) || store
   end
 
   defp relations(%Statement{rels: rels}), do: relations(rels)

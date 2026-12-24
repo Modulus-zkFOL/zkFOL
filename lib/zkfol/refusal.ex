@@ -86,8 +86,27 @@ defmodule Zkfol.Refusal do
   defp said({:unbound_variable, %{goals: goals}}),
     do: {:restructure, "the goals #{inspect(goals)} name a variable no clause binds"}
 
+  defp said({:not_a_relation, %{called: called}}),
+    do:
+      {:restructure,
+       "#{inspect(called)} is called and is no relation; where a parameter has the name of a " <>
+         "relation the call is of the parameter, so give that another name"}
+
+  defp said({:number_left_open, %{relation: name, names: names}}),
+    do:
+      {:restructure,
+       "the solver cannot tell what number #{Enum.join(names, " or ")} of #{name} is; make it a " <>
+         "parameter and hand its value in with the arguments"}
+
   defp said({:relation_not_in_scope, %{relation: name}}),
     do: {:restructure, "the relation #{name} is not in scope"}
+
+  defp said({:relation_named_twice, %{relation: name, modules: modules}}),
+    do:
+      {:restructure,
+       "two relations are called #{name}" <>
+         Enum.map_join(modules, &", one from #{inspect(&1)}") <>
+         ", and a program knows a relation by its name alone; give one of them another name"}
 
   defp said({:read_row_claimed, %{row: row}}),
     do:
@@ -108,6 +127,11 @@ defmodule Zkfol.Refusal do
 
   defp said({:arguments_exceed_rows, %{args: args, rows: rows}}),
     do: {:restructure, "#{args} arguments for a relation of #{rows} rows"}
+
+  defp said({:arity_mismatch, %{relation: name, parameters: parameters, arguments: arguments}}),
+    do:
+      {:restructure,
+       "#{name} has #{parameters} parameters and is called with #{arguments} arguments"}
 
   defp said({:residue, %{answer: answer}}),
     do:

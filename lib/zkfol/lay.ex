@@ -65,6 +65,7 @@ defmodule Zkfol.Lay do
         index = %{
           members: Map.new(alloc.members, &{&1.name, &1}),
           clauses: Map.new(derivation.clauses),
+          heights: heights(derivation),
           bindings: Map.new(derivation.bindings),
           arguments:
             Map.new(derivation.facts, fn fact = {_relation, args} ->
@@ -361,7 +362,16 @@ defmodule Zkfol.Lay do
     end)
   end
 
+  # Callees come first, so each fact stands one higher than the highest that it took.
+  @spec heights(Derivation.t()) :: %{Derivation.fact() => non_neg_integer()}
+  defp heights(derivation) do
+    Enum.reduce(Derivation.consumption(derivation), %{}, fn {fact, taken}, heights ->
+      Map.put(heights, fact, Enum.max([0 | Enum.map(taken, &(Map.get(heights, &1, 0) + 1))]))
+    end)
+  end
+
   @spec source_value(Alloc.binding(), Derivation.fact(), map()) :: term()
+  defp source_value(:height, fact, index), do: Map.fetch!(index.heights, fact)
   defp source_value({:argument, k}, fact, index), do: elem(index.arguments[fact], k)
 
   # A passed relation is AL's compound of the method and its fixed arguments.

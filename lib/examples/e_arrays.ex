@@ -634,6 +634,53 @@ defmodule Examples.EArrays do
     statement
   end
 
+  defrel all_same([], _x)
+
+  defrel all_same([x | xs], x) do
+    all_same(xs, x)
+  end
+
+  defrel fives(xs) do
+    array([2], xs)
+    all_same(xs, 5)
+  end
+
+  defrel sixes(xs) do
+    array([2], xs)
+    all_same(xs, 6)
+  end
+
+  defrel ends_equal([], x, x)
+
+  defrel ends_equal([_ | xs], x, y) do
+    ends_equal(xs, x, y)
+  end
+
+  defrel level(xs) do
+    array([2], xs)
+    ends_equal(xs, 3, 3)
+  end
+
+  defrel uneven(xs) do
+    array([2], xs)
+    ends_equal(xs, 3, 4)
+  end
+
+  @doc """
+  A constant that a walk is handed is held to whatever its head has under the same name: each
+  element of the array, or another constant.
+  """
+  @spec walks_hold_their_constants() :: [Lay.t()]
+  example walks_hold_their_constants do
+    for {held, other} <- [{fives(), sixes()}, {level(), uneven()}] do
+      {_pred, lay} = laid(held, [[5, 5]], %{})
+      {:ok, pred, alloc} = Phi.compile(other)
+      refute Semantics.valid?(Alloc.link(pred, alloc), Lay.witness(lay))
+      assert {:error, {:no_answer, _detail}} = Al.derived(other, [[5, 5]])
+      lay
+    end
+  end
+
   @spec laid(Rel.t(), [term()], %{non_neg_integer() => [non_neg_integer()]}) ::
           {Ast.pred(), Lay.t()}
   defp laid(rel, args, arrays) do

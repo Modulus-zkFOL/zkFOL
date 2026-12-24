@@ -12,6 +12,7 @@ defmodule Examples.EDoubling do
   alias Zkfol.Doubling
   alias Zkfol.Interpretation
   alias Zkfol.Lang.Rel
+  alias Zkfol.Log
   alias Zkfol.Pipeline
   alias Zkfol.Semantics
   alias Zkfol.Statement
@@ -31,6 +32,60 @@ defmodule Examples.EDoubling do
     assert Semantics.valid?(Statement.pred(statement), witness)
 
     statement
+  end
+
+  @doc """
+  What an act opens of a recurrence is the recurrence's own, by its place or by its name, and then
+  it is proved as it is. The kernel's parameters have names of their own.
+  """
+  @spec a_recurrence_is_public_as_itself() :: [Statement.t()]
+  example a_recurrence_is_public_as_itself do
+    for {public, told} <- [
+          {[1, 2], [{"fib.x", 10}, {"fib.v", 55}]},
+          {[:x, :v], [{"fib.x", 10}, {"fib.v", 55}]},
+          {[{:fib, :v}], [{"fib.v", 55}]},
+          {[:r], [{"kernel.r", 55}]}
+        ] do
+      ran = Zkfol.emit(EUser.fib(), args: [10, 55], public: public)
+      statement = Log.Run.final_stage(ran)
+      witness = Statement.witness(statement)
+
+      assert told ==
+               for(
+                 {name, row, x} <- Statement.claims(statement),
+                 name != "in",
+                 do: {name, Interpretation.at(witness, row, x)}
+               )
+
+      statement
+    end
+  end
+
+  @doc "A recurrence whose first value is below 0 has no such fact, and the kernel does not count with it."
+  @spec a_recurrence_starts_with_facts() :: Zkfol.Refusal.t()
+  example a_recurrence_starts_with_facts do
+    below =
+      Zkfol.Lang.rel do
+        below(1, -1)
+        below(2, 3)
+
+        below(n, v) do
+          n > 2
+          n1 = n - 1
+          below(n1, a)
+          n2 = n - 2
+          below(n2, b)
+          v = a + b
+        end
+      end
+
+    source = %Statement{rels: [below], args: [3, 2]}
+    assert {:ok, ^source} = Doubling.run(source, [])
+
+    assert {:error, _pass, refusal = {:no_answer, _}, _trace} =
+             Pipeline.run(Pipeline.default(), source)
+
+    refusal
   end
 
   @doc "I am fibonacci reduced at every step: the source that says what it reduces by."
@@ -77,6 +132,21 @@ defmodule Examples.EDoubling do
     Statement.pred(small)
   end
 
+  @doc "At a base case the statement says the index that was asked for beside its value."
+  @spec a_base_case_keeps_its_index() :: [Statement.t()]
+  example a_base_case_keeps_its_index do
+    [first, second] =
+      for n <- [1, 2] do
+        {:ok, statement, _} = Pipeline.run(doubling(), Statement.of(EUser.fib(), args: [n, 1]))
+        assert Zkfol.Derivation.root(Statement.derivation(statement), :one) == {:one, [n, 1]}
+        assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+        statement
+      end
+
+    refute Semantics.valid?(Statement.pred(first), Statement.witness(second))
+    [first, second]
+  end
+
   @doc "Fibonacci finds a missing input, accepts its answer, and refuses another."
   @spec fibonacci_questions() :: Statement.t()
   example fibonacci_questions do
@@ -97,6 +167,37 @@ defmodule Examples.EDoubling do
     assert Zkfol.Derivation.root(Statement.derivation(statement), :fib) == {:fib, [8, 21]}
     assert Semantics.valid?(Statement.pred(statement), witness)
     statement
+  end
+
+  @doc "A recurrence that subtracts has its answers in naturals where its kernel goes below 0."
+  @spec a_recurrence_that_subtracts() :: [Statement.t()]
+  example a_recurrence_that_subtracts do
+    steady =
+      Zkfol.Lang.rel do
+        steady(1, 1)
+        steady(2, 1)
+
+        steady(n, v) do
+          n > 2
+          n1 = n - 1
+          steady(n1, a)
+          n2 = n - 2
+          steady(n2, b)
+          v = 2 * b - a
+        end
+      end
+
+    for n <- [3, 7] do
+      source = Statement.of(steady, args: [n, 1])
+      assert {:ok, statement, _} = Pipeline.run(Pipeline.default(), source)
+      assert Zkfol.Derivation.root(Statement.derivation(statement), :steady) == {:steady, [n, 1]}
+      assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+
+      assert {:error, _pass, {:no_answer, _}, _} =
+               Pipeline.run(Pipeline.default(), %{source | args: [n, 2]})
+
+      statement
+    end
   end
 
   @doc "Guards, shared variables and modular quotients keep the same answer with or without rewriting."

@@ -60,30 +60,145 @@ defmodule Examples.EAl do
     source
   end
 
-  @doc "An arithmetic argument stays an AL term; an explicit equation supplies its value."
-  @spec arithmetic_arguments() :: [Query.outcome()]
+  defrel unnamed(x, v) do
+    tab(x + 1, v)
+  end
+
+  defrel named(x, v) do
+    x1 = x + 1
+    tab(x1, v)
+  end
+
+  defrel listed(x, v) do
+    nth(1, [x + 1, 1], x1)
+    tab(x1, v)
+  end
+
+  defrel carried(x, v) do
+    each([v], tab(x + 1))
+  end
+
+  defrel squared(x, v) do
+    v = y * y + 36
+    y = x
+  end
+
+  @doc """
+  An argument is the number that a sum comes to, with a name for it or without one, in a list
+  or with a relation that is passed on. A sum takes a product of names before either is known.
+  """
+  @spec arithmetic_arguments() :: [Query.answer()]
   example arithmetic_arguments do
-    expression =
-      rel do
-        expression(x, v) do
-          tab(x + 1, v)
-        end
-      end
-
-    evaluated =
-      rel do
-        evaluated(x, v) do
-          x1 = x + 1
-          tab(x1, v)
-        end
-      end
-
-    for {relation, expected} <- [{expression, :exhausted}, {evaluated, {:ok, [2, 40]}}] do
-      {:ok, query} = Query.open(relation, [2, :_], [])
-      answer = Query.next(query)
-      Query.close(query)
-      assert answer == expected
+    for relation <- [unnamed(), named(), listed(), carried(), squared()] do
+      assert [[2, 40] = answer | _others] = Enum.to_list(Zkfol.stream(relation, [2, :_]))
       answer
+    end
+  end
+
+  defrel change(fee, spent, out) do
+    fee + rest = 100
+    spent = out + fee
+  end
+
+  defrel chained(v) do
+    x + 100 = v
+    y = x
+    y + rest = 7
+  end
+
+  defrel kept(v, out) do
+    v = out + rest
+  end
+
+  defrel kept(_v, out) do
+    out = 7
+  end
+
+  defrel listed_first(v) do
+    nth(1, [v, v - 5], v)
+  end
+
+  @doc """
+  Every number of a relation is a natural, whether its head has a place for it or not, and so is
+  one in a list that a relation is handed. An answer that needs a negative number is none, and
+  the next answer counts.
+  """
+  @spec names_are_naturals() :: [Zkfol.Derivation.t()]
+  example names_are_naturals do
+    for {relation, args} <- [
+          {change(), [101, 1000, 899]},
+          {change(), [1000, 1000, 0]},
+          {chained(), [99]},
+          {chained(), [108]},
+          {kept(), [5, 6]},
+          {listed_first(), [4]}
+        ],
+        do: assert({:error, {:no_answer, _}} = Al.derived(relation, args))
+
+    for {relation, args} <- [
+          {change(), [40, 1000, 960]},
+          {change(), [100, 100, 0]},
+          {chained(), [100]},
+          {chained(), [107]},
+          {kept(), [7, 5]},
+          {kept(), [5, 7]},
+          {listed_first(), [5]}
+        ] do
+      assert {:ok, derivation} = Al.derived(relation, args)
+      derivation
+    end
+  end
+
+  defrel covered(v, sum) do
+    v <= part * 5
+    part + rest = sum
+  end
+
+  defrel square(v) do
+    v = root * root
+  end
+
+  defrel second(v) do
+    nth(2, xs, v)
+  end
+
+  @doc """
+  A number that AL leaves open is the least natural that its bounds allow, and others follow from
+  it. Where that is no answer the refusal names the number, for the author to hand it in. A list
+  with an open rest ends there.
+  """
+  @spec open_numbers() :: Refusal.t()
+  example open_numbers do
+    statement = solved(second(), [7])
+    assert Zkfol.Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
+
+    assert {:ok, derivation} = Al.derived(covered(), [11, 100])
+    assert {_fact, names} = List.last(derivation.bindings)
+    assert %{part: 3, rest: 97} = names
+
+    assert {:ok, _derivation} = Al.derived(square(), [0])
+    assert {:error, refusal} = Al.derived(square(), [49])
+    assert refusal == {:number_left_open, %{relation: :square, names: [:root]}}
+    assert Refusal.message(refusal) =~ "root of square"
+    refusal
+  end
+
+  @doc """
+  The numbers that a clause leaves open are settled by the alphabet, whichever the shell met first,
+  so a question has one answer in every shell. A name with an underscore comes last, since any
+  number will do for it: the least that a part may be leaves a rest that is 3 more, and the least
+  that the rest may be leaves no part.
+  """
+  @spec one_answer_in_every_shell() :: [Zkfol.Lang.Rel.t()]
+  example one_answer_in_every_shell do
+    for {shell, met} <- [{"one", & &1}, {"other", &Enum.reverse/1}] do
+      names = ["#{shell}_part", "_#{shell}_rest"]
+      Enum.each(met.(names), &String.to_atom/1)
+      [part, rest] = for name <- names, do: {:var, String.to_atom(name)}
+      clause = {[], [{:eq, rest, {:add, part, 3}}]}
+      above = %Zkfol.Lang.Rel{name: :above, arity: 0, clauses: [clause]}
+      assert {:ok, _derivation} = Al.derived(above, [])
+      above
     end
   end
 

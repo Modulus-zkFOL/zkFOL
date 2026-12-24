@@ -35,7 +35,8 @@ defmodule Zkfol.Derivation do
       |> Enum.flat_map(&walk(&1, names, store))
 
     facts = nodes |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    digested = Map.new(nodes)
+    # The first instance of a fact is done before anything that stands on it.
+    digested = nodes |> Enum.reverse() |> Map.new()
     ran = for fact <- facts, do: {fact, Map.fetch!(digested, fact)}
 
     %__MODULE__{
@@ -147,9 +148,14 @@ defmodule Zkfol.Derivation do
       else: reach(consumed(t, fact) ++ rest, t, MapSet.put(seen, fact))
   end
 
-  @doc "I replace every variable left free by unification with zero, at any depth of the value."
+  @doc """
+  I replace every variable left free by unification with zero, at any depth of the value. A list
+  whose rest is free ends there.
+  """
   @spec free_to_zero(term()) :: term()
-  def free_to_zero(list) when is_list(list), do: Enum.map(list, &free_to_zero/1)
+  def free_to_zero([head | tail]),
+    do: [free_to_zero(head) | if(AL.Var.var?(tail), do: [], else: free_to_zero(tail))]
+
   def free_to_zero({:node, term}), do: {:node, free_to_zero(term)}
   def free_to_zero(cell), do: if(AL.Var.var?(cell), do: 0, else: cell)
 end

@@ -2,8 +2,9 @@ defmodule Zkfol.Unfold.Bindings do
   @moduledoc """
   I am what unfolding knows about names: each bound name with the term it equals.
 
-      v = t              v is bound to t                v a free name
+      v = t              v is bound to t                v a free name that t does not read
       [h | t] = [i | u]  h = i and t = u
+      r(t) = r(u)        t = u                          a relation with some of its arguments
       q = r              holds or not                   both numbers
       v + q = r          v is bound to r - q            q and r numbers
 
@@ -30,14 +31,17 @@ defmodule Zkfol.Unfold.Bindings do
       {{:var, v}, {:var, w}} ->
         if rank(v) > rank(w), do: Map.put(env, w, {:var, v}), else: Map.put(env, v, {:var, w})
 
-      {{:var, v}, _value} ->
-        bind(v, root(b, env), env)
+      {{:var, v}, value} ->
+        equal(v, b, value, env)
 
-      {_value, {:var, w}} ->
-        bind(w, root(a, env), env)
+      {value, {:var, w}} ->
+        equal(w, a, value, env)
 
       {{:cons, h, t}, {:cons, i, u}} ->
         with env = %{} <- unify(h, i, env), do: unify(t, u, env)
+
+      {{:papply, p, fixed}, {:papply, q, others}} ->
+        if Rel.name(p) == Rel.name(q), do: unify(bracket(fixed), bracket(others), env)
 
       {{:add, {:var, v}, q}, r} when is_integer(q) and is_integer(r) ->
         Map.put(env, v, r - q)
@@ -85,15 +89,35 @@ defmodule Zkfol.Unfold.Bindings do
   def bracket(terms) when is_list(terms), do: List.foldr(terms, nil, &{:cons, bracket(&1), &2})
   def bracket(term), do: term
 
-  @doc "I am the relation a call names; a passed relation's fixed arguments go first."
+  @doc """
+  I am the relation a call names; a passed relation's fixed arguments go first. I refuse a name
+  that holds a number or a list.
+  """
   @spec callee(term(), [Term.t()], Unfold.env(), %{atom() => Rel.t()}) :: {Rel.t(), [Term.t()]}
   def callee(q, args, env, scope) do
-    case resolve(q, env) do
-      {:papply, p, fixed} -> {Map.fetch!(scope, Rel.name(p)), fixed ++ args}
-      {:var, _unbound} -> throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
-      named -> {Map.fetch!(scope, Rel.name(named)), args}
-    end
+    {named, args} =
+      case resolve(q, env) do
+        {:papply, p, fixed} ->
+          {p, fixed ++ args}
+
+        {:var, {_path, _unbound}} ->
+          throw({:refused, {:unbound_variable, %{goals: [{:call, q, args}]}}})
+
+        named when is_function(named, 0) or is_map_key(scope, named) ->
+          {named, args}
+
+        _number_or_list ->
+          throw({:refused, {:not_a_relation, %{called: source(q)}}})
+      end
+
+    {scope |> Map.fetch!(Rel.name(named)) |> Rel.called(length(args)), args}
   end
+
+  # What the source has for a term that a call replaced or qualified: its name, or the term.
+  @spec source(Term.t()) :: atom() | Term.t()
+  defp source({:var, {_path, name}}), do: name
+  defp source({:var, name}), do: name
+  defp source(term), do: term
 
   @doc "I say whether a name has a cell of its own: a head name, or a cell or row name."
   @spec stored?(Unfold.name()) :: boolean()
@@ -116,6 +140,26 @@ defmodule Zkfol.Unfold.Bindings do
     end
   end
 
+  # A free name equals a term. Neither a list nor a passed relation holds itself, so there the
+  # two cannot be equal. A sum may read the name it equals: the name stays free, and the
+  # equation is the lowering's to constrain.
+  @spec equal(Unfold.name(), Term.t(), Term.t(), Unfold.env()) :: Unfold.env() | nil
+  defp equal(v, term, value, env) do
+    case {reads?(term, v, env), value} do
+      {false, _value} -> bind(v, root(term, env), env)
+      {true, {tag, _, _}} when tag in [:cons, :papply] -> nil
+      {true, _sum} -> env
+    end
+  end
+
+  # Whether a term, as written and through the bindings, comes to a name.
+  @spec reads?(Term.t(), Unfold.name(), Unfold.env()) :: boolean()
+  defp reads?(term, name, env) do
+    Enum.any?(Term.names(term), fn v ->
+      v == name or (is_map_key(env, v) and reads?(env[v], name, env))
+    end)
+  end
+
   # A free name v takes a value. When the value is held by a lower-ranked name r, v
   # holds it instead and r is bound to v.
   @spec bind(Unfold.name(), Term.t(), Unfold.env()) :: Unfold.env()
@@ -131,9 +175,10 @@ defmodule Zkfol.Unfold.Bindings do
   defp clash?(a, b) when is_integer(a) and is_integer(b), do: true
   defp clash?(a, b), do: shape(a) != nil and shape(b) != nil and shape(a) != shape(b)
 
-  @spec shape(Term.t()) :: :number | :empty | :list | nil
+  @spec shape(Term.t()) :: :number | :empty | :list | :relation | nil
   defp shape(q) when is_integer(q), do: :number
   defp shape(nil), do: :empty
   defp shape({:cons, _, _}), do: :list
+  defp shape({:papply, _, _}), do: :relation
   defp shape(_other), do: nil
 end

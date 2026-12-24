@@ -376,7 +376,7 @@ defmodule Examples.EUser do
   example opened_index(n \\ 8) do
     {:ok, statement} = Statement.opened(fibonacci(n), [1])
 
-    assert Statement.claims(statement) == [{"fib.x", 1, 1}, {"in", 5, 1}]
+    assert Statement.claims(statement) == [{"fib.x", 1, 1}, {"in", 6, 1}]
     statement
   end
 

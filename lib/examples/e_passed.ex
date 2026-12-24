@@ -8,9 +8,10 @@ defmodule Examples.EPassed do
 
   alias Examples.EAst
   alias Examples.EUser
-  alias Zkfol.{Al, Alloc, Derivation, Lay, Prover}
+  alias Zkfol.{Al, Alloc, Ast, Derivation, Lay, Prover}
   alias Zkfol.Phi
   alias Zkfol.Pipeline
+  alias Zkfol.Refusal
   alias Zkfol.Semantics
   alias Zkfol.Statement
 
@@ -89,6 +90,35 @@ defmodule Examples.EPassed do
       refute Semantics.valid?(linked, EAst.tamper(witness, row, column, k * k + x))
       lay
     end
+  end
+
+  defrel capped(x, _y) do
+    x = gte(10)
+  end
+
+  defrel capped(x, x)
+
+  @doc """
+  I am a number that a line sets equal to a relation. A number is never one, so the clause with that
+  line does not hold, and neither the solver nor the predicate answers by it.
+  """
+  @spec a_number_is_no_relation() :: Lay.t()
+  example a_number_is_no_relation do
+    {:ok, pred, alloc} = Phi.compile(capped(), nil, [5, 7])
+
+    laid = fn args, clause ->
+      fact = {:capped, args}
+      Lay.of(%Derivation{facts: [fact], clauses: [{fact, clause}]}, alloc)
+    end
+
+    holds? = &Semantics.valid?(Alloc.link(pred, alloc), Lay.witness(laid.(&1, &2)))
+
+    assert {:error, {:no_answer, _}} = Al.derived(capped(), [5, 7])
+    for clause <- [0, 1], do: refute(holds?.([5, 7], clause))
+
+    assert {:ok, _derivation} = Al.derived(capped(), [7, 7])
+    assert holds?.([7, 7], 1)
+    laid.([7, 7], 1)
   end
 
   defrel counted(xs) do
@@ -357,5 +387,161 @@ defmodule Examples.EPassed do
 
     assert Semantics.valid?(Statement.pred(statement), Statement.witness(statement))
     statement
+  end
+
+  defrel agreed(f, f, x), do: f(x)
+  defrel agreed_limit(a, b, x), do: agreed(lte(a + 1), lte(b * 2), x)
+  defrel unlike_limits(a, b, x), do: agreed(lte(a), gte(b), x)
+
+  defrel all_of(r, xs), do: each(xs, r)
+
+  defrel within(rs, x) do
+    rs = all_of(r)
+    r.(x)
+  end
+
+  defrel limit_within(a, x), do: within(all_of(lte(a)), x)
+
+  @doc """
+  Two relations that are passed on are equal where they are one with equal arguments, so a clause
+  can read an argument back.
+  """
+  @spec equal_relations() :: [Ast.pred()]
+  example equal_relations do
+    for {relation, held, others} <- [
+          {agreed_limit(), [[5, 3, 6], [1, 1, 9]], [[5, 4, 9], [5, 3, 5]]},
+          {unlike_limits(), [], [[5, 5, 5]]},
+          {limit_within(), [[4, 5], [5, 5]], [[5, 4]]}
+        ] do
+      {:ok, pred, alloc} = Phi.compile(relation)
+      linked = Alloc.link(pred, alloc)
+
+      for args <- held ++ others do
+        fact = {relation.name, args}
+        lay = Lay.of(%Derivation{facts: [fact], clauses: [{fact, 0}]}, alloc)
+        assert Semantics.valid?(linked, Lay.witness(lay)) == args in held
+        assert match?({:ok, _derivation}, Al.derived(relation, args)) == args in held
+      end
+
+      linked
+    end
+  end
+
+  defrel chosen(0, 0, _g, _x)
+  defrel chosen(1, f, f, _x)
+  defrel chosen(2, f, _g, x), do: f(x)
+  defrel chosen(3, _f, g, x), do: g(x)
+  defrel chosen_limit(n, a, b, x), do: chosen(n, lte(a), gte(b), x)
+
+  @doc """
+  A call of a relation with several clauses holds each head to the relations that it hands over:
+  none of them is a number, and two different ones are not one. The limits are 0, so what the
+  relations carry is equal to the head's number and to each other.
+  """
+  @spec a_call_compares_relations() :: [Derivation.t()]
+  example a_call_compares_relations do
+    {:ok, pred, alloc} = Phi.compile(chosen_limit())
+    {:ok, derivation} = Al.derived(chosen_limit(), [2, 0, 0, 0])
+    {:chosen, [2 | handed]} = Derivation.root(derivation, :chosen)
+
+    for clause <- 0..3 do
+      {called, root} = {{:chosen, [clause | handed]}, {:chosen_limit, [clause, 0, 0, 0]}}
+
+      ran = %Derivation{
+        facts: [called, root],
+        consumed: [{root, [called]}],
+        clauses: [{called, clause}, {root, 0}]
+      }
+
+      witness = ran |> Lay.of(alloc) |> Lay.witness()
+      solved = Al.derived(chosen_limit(), [clause, 0, 0, 0])
+      assert Semantics.valid?(Alloc.link(pred, alloc), witness) == clause in [2, 3]
+      assert match?({:ok, _derivation}, solved) == clause in [2, 3]
+      ran
+    end
+  end
+
+  defrel less_a_fee(value, fee, out) do
+    value = out + fee
+  end
+
+  defrel called_with_two(v), do: less_a_fee(v, 3)
+  defrel called_with_four(v), do: less_a_fee(v, 3, 4, 5)
+  defrel passed_for_two(v), do: each([v], less_a_fee(7))
+  defrel passed_with_four(v), do: each([v], less_a_fee(7, 3, 4, 5))
+
+  @doc """
+  A call has an argument for each parameter of its relation, and so has one by a passed relation
+  together with what that carries. The refusal names the relation and both numbers.
+  """
+  @spec as_many_arguments_as_parameters() :: [Refusal.t()]
+  example as_many_arguments_as_parameters do
+    for {relation, arguments, solved} <- [
+          {called_with_two(), 2, :arity_mismatch},
+          {called_with_four(), 4, :arity_mismatch},
+          {passed_for_two(), 2, :no_answer},
+          {passed_with_four(), 4, :arity_mismatch}
+        ] do
+      refusal =
+        {:arity_mismatch, %{relation: :less_a_fee, parameters: 3, arguments: arguments}}
+
+      assert {:error, ^refusal} = Phi.compile(relation)
+      assert {:error, {^solved, _detail}} = Al.derived(relation, [7])
+      refusal
+    end
+  end
+
+  defrel moved(value, out, less_a_fee) do
+    less_a_fee(value, 3, out)
+    less_a_fee = 1
+  end
+
+  defrel moved_by_one(value, out, by), do: moved(value, out, by)
+  defrel moved_unsaid(value, out, less_a_fee), do: less_a_fee(value, 3, out)
+  defrel passed_a_number(value, _out, _by), do: each([value], 3)
+
+  @doc """
+  A call by the name of a parameter calls the relation that the parameter holds. One that holds a
+  number may have the name of a relation by mistake, so the refusal says which name is called.
+  """
+  @spec a_parameter_that_is_no_relation() :: [Refusal.t()]
+  example a_parameter_that_is_no_relation do
+    for {relation, called} <- [
+          {moved(), :less_a_fee},
+          {moved_by_one(), :by},
+          {moved_unsaid(), :less_a_fee},
+          {passed_a_number(), 3}
+        ] do
+      assert {:error, {:not_a_relation, %{called: ^called}} = refusal} = Phi.compile(relation)
+      assert {:error, {:no_answer, _relation}} = Al.derived(relation, [7, 4, 1])
+      refusal
+    end
+  end
+
+  @doc "The clauses of one relation have one number of parameters, or its declaration raises."
+  @spec clauses_have_the_same_parameters() :: [String.t()]
+  example clauses_have_the_same_parameters do
+    for declared <- [
+          quote do
+            defmodule Unlike do
+              use Zkfol.Lang
+              defrel unlike(a, b), do: a = b
+              defrel unlike(a), do: a = 1
+            end
+          end,
+          quote do
+            rel do
+              unlike(a, b) do
+                a = b
+              end
+
+              unlike(1)
+            end
+          end
+        ] do
+      raised = assert_raise ArgumentError, fn -> Code.eval_quoted(declared, [], __ENV__) end
+      assert raised.message =~ "the clauses of unlike have 2 and 1 parameters"
+      raised.message
+    end
   end
 end

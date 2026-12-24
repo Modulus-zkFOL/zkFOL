@@ -46,6 +46,7 @@ defmodule Examples.ERefusal do
   def detailed do
     [
       {:arguments_exceed_rows, %{args: 3, rows: 2}},
+      {:arity_mismatch, %{relation: :fib, parameters: 2, arguments: 3}},
       {:beyond_the_rows, %{relation: :fib}},
       {:beyond_the_rows, %{sequence: :xs}},
       {:binding_not_one_cell, %{bindings: 2, opened: ["vest.v"]}},
@@ -62,6 +63,8 @@ defmodule Examples.ERefusal do
       {:no_relations, %{}},
       {:not_a_fact, %{fact: {:script, :self, 8}}},
       {:not_a_recurrence, %{relation: :fib}},
+      {:not_a_relation, %{called: :paid}},
+      {:number_left_open, %{relation: :square, names: [:x]}},
       {:obligation_reified, %{obligation: :natural}},
       {:pointer_row_outside_matrix, %{row: 9}},
       {:precedes_base_case, %{n: 0, base: 1}},
@@ -73,6 +76,7 @@ defmodule Examples.ERefusal do
       {:not_solved, %{stage: Zkfol.Derivation}},
       {:read_row_claimed, %{row: 1}},
       {:read_row_outside_witness, %{row: 9}},
+      {:relation_named_twice, %{relation: :lte, modules: [Zkfol.Prims]}},
       {:relation_not_in_scope, %{relation: :nowhere}},
       {:residue, %{answer: [1, {:var, :x}]}},
       {:selection_changes_claim, %{claim: "accepts.cells", row: 2, column: 1}},

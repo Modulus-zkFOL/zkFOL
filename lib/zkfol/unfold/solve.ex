@@ -6,6 +6,10 @@ defmodule Zkfol.Unfold.Solve do
   to a sum is the sum's one unknown solved for. Any other bound name is replaced by its
   value. A number that is left with no place takes a cell of its own.
 
+  A cell holds a natural, as every number of a relation is. A name that was solved for has no
+  cell, nor has a sum that a call hands over, so I state that each is a natural. Where it is a
+  sum or a product of naturals with nothing taken away, it is one without being checked.
+
   ### Public API
 
   - `clause/3`: the clause for a head, the items unfolding left and the bindings.
@@ -14,7 +18,7 @@ defmodule Zkfol.Unfold.Solve do
   alias Zkfol.Ast
   alias Zkfol.Lang.Term
   alias Zkfol.Unfold
-  alias Zkfol.Unfold.{Array, Bindings, Call, Clause, Primitive}
+  alias Zkfol.Unfold.{Array, Bindings, Call, Clause, Inline, Primitive}
 
   @typep equation :: {Term.t(), Term.t()}
 
@@ -30,24 +34,41 @@ defmodule Zkfol.Unfold.Solve do
           do: {a, b}
 
     # A name bound to a sum goes back to being an equation, so `solve_sums/3` can choose
-    # which of its names to solve for.
+    # which of its names to solve for. The names go by the alphabet, since a map has another
+    # order in another shell and a clause has one statement in all of them.
     {sums, bound} = Map.split_with(env, &match?({_v, {op, _, _}} when op in [:add, :mul], &1))
     matched = matched(calls, bound)
-    unsolved = unsolved ++ for({v, sum} <- sums, do: {{:var, v}, sum})
-    {bound, unsolved} = solve_sums(bound, unsolved, matched)
+    equations = unsolved ++ for({v, sum} <- Enum.sort(sums), do: {{:var, v}, sum})
+    {solved, unsolved} = solve_sums(bound, equations, matched)
 
-    subst = &substitute(&1, bound, matched)
+    subst = &substitute(&1, solved, matched)
 
     # A name bound to a relation only says which relation its calls name.
-    stored =
-      for {v, term} <- Enum.sort(bound),
-          readable?(v, matched),
-          not match?({:papply, _, _}, term),
-          do: {{:var, v}, subst.(term)}
+    {relations, stored} =
+      for({v, term} <- Enum.sort(solved), readable?(v, matched), do: {{:var, v}, term})
+      |> Enum.split_with(&match?({_v, {:papply, _, _}}, &1))
+
+    stored = for {v, term} <- stored, do: {v, subst.(term)}
 
     calls = for call <- calls, do: %{call | args: Enum.map(call.args, subst)}
-    equations = for {a, b} <- unsolved, do: {subst.(a), subst.(b)}
     primitives = for prim = %Primitive{} <- items, do: %{prim | args: Enum.map(prim.args, subst)}
+
+    # The numbers without a cell: the names solved for and the sums that calls hand over.
+    names = for {v, _sum} <- solved, not is_map_key(bound, v), do: {:var, v}
+
+    handed =
+      for {:handed, terms} <- items, term <- terms, number <- numbers(term, bound), do: number
+
+    checks =
+      for sum <- unheld(names ++ handed, equations, bound, subst),
+          uniq: true,
+          do: %Primitive{op: :natural, args: [sum]}
+
+    primitives = primitives ++ (checks -- primitives)
+
+    # No name is a negative number, and none is handed over: such a clause never holds.
+    never = for q <- Map.values(bound) ++ handed, is_integer(q), q < 0, uniq: true, do: {0, 1}
+    equations = never ++ for({a, b} <- unsolved, do: {subst.(a), subst.(b)})
 
     # A number that nothing else places takes a cell of its own.
     numbers =
@@ -59,10 +80,62 @@ defmodule Zkfol.Unfold.Solve do
       head: head,
       banks: Array.banks(env),
       own_cells: numbers |> Enum.uniq() |> Enum.reject(&readable?(&1, matched)),
+      relations: for({{:var, v}, _relation} <- relations, do: v),
       calls: calls,
       equations: Enum.sort_by(stored, &equation_order/1) ++ equations,
       primitives: primitives
     }
+  end
+
+  # The numbers in a term that a call hands over, also in a list or carried by a relation that is
+  # passed on. A name is none of them, since it is held to a natural itself.
+  @spec numbers(Term.t(), Unfold.env()) :: [Term.t()]
+  defp numbers(term, env) do
+    case Bindings.root(term, env) do
+      {:var, v} -> numbers(env[v], env)
+      {:cons, head, tail} -> numbers(head, env) ++ numbers(tail, env)
+      {:papply, _relation, fixed} -> Enum.flat_map(fixed, &numbers(&1, env))
+      {op, _, _} = sum when op in [:add, :mul] -> [sum]
+      q when is_integer(q) -> [q]
+      _none -> []
+    end
+  end
+
+  # What the numbers come to that nothing makes a natural.
+  @spec unheld([Term.t()], [equation()], Unfold.env(), (Term.t() -> Term.t())) :: [Term.t()]
+  defp unheld(numbers, equations, bound, subst) do
+    root = &Inline.rename(&1, fn var -> Bindings.root(var, bound) end)
+    equal = for {a, b} <- equations, {c, d} <- [{a, b}, {b, a}], do: {root.(c), root.(d)}
+
+    # Each number with the names of every sum that it equals with nothing taken away.
+    sums =
+      Map.new(numbers, fn number ->
+        number = root.(number)
+        terms = [number, subst.(number) | for({^number, term} <- equal, do: term)]
+        {number, for(term <- terms, Term.natural?(term), do: Term.names(term))}
+      end)
+
+    for number <- unheld(Enum.sort(Map.keys(sums)), sums), do: subst.(number)
+  end
+
+  # A number is a natural once the names of one of its sums are, and so is a name that is not
+  # among the numbers. Those that say least about themselves are checked first.
+  @spec unheld([Term.t()], %{Term.t() => [[Unfold.name()]]}) :: [Term.t()]
+  defp unheld([], _sums), do: []
+
+  defp unheld(numbers, sums) do
+    held? = fn number ->
+      Enum.any?(sums[number], fn names -> Enum.all?(names, &({:var, &1} not in numbers)) end)
+    end
+
+    case Enum.split_with(numbers, held?) do
+      {[], _all} ->
+        number = Enum.min_by(numbers, &length(sums[&1]))
+        [number | unheld(List.delete(numbers, number), sums)]
+
+      {_held, rest} ->
+        unheld(rest, sums)
+    end
   end
 
   # Equations that open a list come first and sums last, so the names inside a list have

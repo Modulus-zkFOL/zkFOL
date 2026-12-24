@@ -17,6 +17,7 @@ defmodule Examples.ESplit do
   alias Zkfol.Refusal
   alias Zkfol.Statement
   alias Zkfol.Uair
+  alias Zkfol.Uair.Split
   alias Zkfol.Uair.Wire
 
   @doc """
@@ -41,7 +42,9 @@ defmodule Examples.ESplit do
 
   @doc """
   The selectors of an inner disjunction sum to the selector of the branch it stands in, so
-  they are zero wherever that branch is not taken.
+  they are zero wherever that branch is not taken. The line that says so has the selectors
+  beside that branch too and comes to 1, as the outer one does. So a private proof takes a bit
+  for each of them, and not as many as a number may have.
   """
   @spec inner_selectors_answer_to_their_branch() :: Uair.t()
   example inner_selectors_answer_to_their_branch do
@@ -67,6 +70,11 @@ defmodule Examples.ESplit do
            ]
 
     refute Uair.holds?(put(uair, 5, 0, 1))
+
+    {lines, _choices} = Split.polynomials(pred)
+    [s1, s2, s3, s4] = for k <- 1..4, do: Ast.cell({:selector, k})
+    assert Ast.sub(Ast.add(s1, s2), 1) in lines
+    assert Ast.sub(Ast.add(Ast.add(s3, s4), s2), 1) in lines
     uair
   end
 

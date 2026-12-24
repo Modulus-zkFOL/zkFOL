@@ -16,6 +16,8 @@ defmodule Zkfol.Doubling do
   alias Zkfol.Facts
   require Zkfol.Lang
   alias Zkfol.Lang.Rel
+  alias Zkfol.Lang.Term
+  alias Zkfol.Lay
   alias Zkfol.Refusal
   alias Zkfol.Statement
 
@@ -24,12 +26,21 @@ defmodule Zkfol.Doubling do
   @spec run(Statement.t(), keyword()) :: {:ok, Statement.t()} | {:error, Refusal.t()}
   def run(statement = %Statement{rels: [root | _rest], args: [n | args]}, opts)
       when is_integer(n) and length(args) <= 1 do
-    with {:ok, [root = %Rel{al: nil, phi: nil} | helpers]} <-
+    with false <- opts |> Keyword.get(:public, []) |> Enum.any?(&own?(&1, root)),
+         {:ok, [root = %Rel{al: nil, phi: nil} | helpers]} <-
            Zkfol.Program.reached(root, statement.rels),
          {:ok, descriptor} <- Facts.of(root),
+         # A first value below 0 is no fact, and the kernel would count with it.
+         true <- Enum.all?(descriptor.base, fn {at, value} -> at >= 0 and value >= 0 end),
          {:ok, [_root | ^helpers]} <- Zkfol.Program.reached(root, [root]),
-         true <- descriptor.modulus == nil or natural?(descriptor.coefficients) do
-      rewritten(descriptor, n, List.first(args, :_), named(statement, opts))
+         natural? = natural?(descriptor.coefficients),
+         true <- descriptor.modulus == nil or natural? do
+      case rewritten(descriptor, n, List.first(args, :_), named(statement, opts)) do
+        # The kernel of a recurrence that subtracts may need a negative number where the
+        # recurrence needs none.
+        {:error, {:no_answer, _}} when not natural? -> {:ok, statement}
+        answer -> answer
+      end
     else
       _uncertified -> {:ok, statement}
     end
@@ -40,6 +51,17 @@ defmodule Zkfol.Doubling do
   @impl Zkfol.Pipeline
   @spec verb() :: Zkfol.Pipeline.result()
   def verb, do: :rewrites
+
+  # Whether an act opens a parameter of the recurrence, by its place or by a name that a head has.
+  # The kernel has parameters of its own, so the recurrence is proved as it is then.
+  @spec own?(Lay.opening(), Rel.t()) :: boolean()
+  defp own?({relation, _parameter}, root), do: relation == root.name
+  defp own?({relation, _parameter, _index}, root), do: relation == root.name
+
+  defp own?(parameter, %Rel{clauses: clauses}),
+    do:
+      is_integer(parameter) or
+        Enum.any?(clauses, fn {head, _body} -> parameter in Term.names(head) end)
 
   # A reduced step commits every value as a natural, so its coefficients must be.
   @spec natural?({integer(), integer()}) :: boolean()
@@ -53,10 +75,10 @@ defmodule Zkfol.Doubling do
         {:error, {:precedes_base_case, %{n: n, base: start}}}
 
       1 ->
-        trivial(x1, result, opts)
+        trivial(n, x1, result, opts)
 
       2 ->
-        trivial(x2, result, opts)
+        trivial(n, x2, result, opts)
 
       m ->
         build(descriptor, m, result, Keyword.take(opts, [:branch, :heap, :name, :basedon]))
@@ -69,16 +91,17 @@ defmodule Zkfol.Doubling do
 
   defp named(_statement, opts), do: opts
 
-  @spec trivial(integer(), Statement.datum() | :_, keyword()) ::
+  # A base case is one fact, at the index that was asked for.
+  @spec trivial(integer(), integer(), Statement.datum() | :_, keyword()) ::
           {:ok, Statement.t()} | {:error, Refusal.t()}
-  defp trivial(value, result, opts) do
+  defp trivial(n, value, result, opts) do
     one =
       Zkfol.Lang.rel do
-        one(1, ^value)
+        one(^n, ^value)
       end
 
     with {:ok, solved} <-
-           solved(one, [1, result], Keyword.take(opts, [:branch, :heap, :basedon])),
+           solved(one, [n, result], Keyword.take(opts, [:branch, :heap, :basedon])),
          do: {:ok, %Statement{rels: [one], stage: solved}}
   end
 
@@ -123,8 +146,8 @@ defmodule Zkfol.Doubling do
         x > 1
         e = 2 * ee + 0
         r = ^x2 * w + ^(q * x1) * u
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         u = uu * (2 * ww + ^(-p) * uu)
         w = ^q * (uu * uu) + ww * ww
       end
@@ -133,8 +156,8 @@ defmodule Zkfol.Doubling do
         x > 1
         e = 2 * ee + 1
         r = ^x2 * w + ^(q * x1) * u
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         u = ^q * (uu * uu) + ww * ww
         w = ^p * u + ^q * (uu * (2 * ww + ^(-p) * uu))
       end
@@ -151,8 +174,8 @@ defmodule Zkfol.Doubling do
       kernel(x, u, w, e, r) do
         x > 1
         e = 2 * ee + 0
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         mod(uu * (2 * ww + ^(p * mod) + ^(-p) * uu), ^mod, u)
         mod(^q * (uu * uu) + ww * ww, ^mod, w)
         mod(^x2 * w + ^(q * x1) * u, ^mod, r)
@@ -161,8 +184,8 @@ defmodule Zkfol.Doubling do
       kernel(x, u, w, e, r) do
         x > 1
         e = 2 * ee + 1
-        x1 = x - 1
-        kernel(x1, uu, ww, ee, _rr)
+        xx = x - 1
+        kernel(xx, uu, ww, ee, _rr)
         mod(^q * (uu * uu) + ww * ww, ^mod, u)
         mod(^p * u + ^q * (uu * (2 * ww + ^(p * mod) + ^(-p) * uu)), ^mod, w)
         mod(^x2 * w + ^(q * x1) * u, ^mod, r)

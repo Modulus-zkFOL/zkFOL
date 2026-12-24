@@ -52,10 +52,10 @@ defmodule Zkfol.Log.Run do
   end
 
   @spec staged(Event.define(), non_neg_integer()) :: {:ok, Statement.t()} | {:error, Refusal.t()}
-  defp staged({:define, _name, pipeline, _public, %Log.Args{statement: source}}, k) do
+  defp staged({:define, _name, pipeline, public, %Log.Args{statement: source}}, k) do
     shortened = %Zkfol.Pipeline{passes: Enum.take(pipeline.passes, k)}
 
-    case Zkfol.Pipeline.run(shortened, source) do
+    case Zkfol.Pipeline.run(shortened, source, public: public) do
       {:ok, statement, _trace} -> {:ok, statement}
       {:error, _pass, reason, _trace} -> {:error, reason}
     end

@@ -70,13 +70,14 @@ defmodule Zkfol.Unfold do
 
   typedstruct module: Clause, enforce: true do
     @moduledoc """
-    I am an unfolded clause. `banks` are the root arrays it declares and `own_cells` the
-    names that need a cell of their own. The lowering reads the calls, then the equations,
-    then the primitives.
+    I am an unfolded clause. `banks` are the root arrays it declares, `own_cells` the names
+    that need a cell of their own, and `relations` the head names that it holds to a relation.
+    The lowering reads the calls, then the equations, then the primitives.
     """
     field(:head, [Zkfol.Lang.Term.t()])
     field(:banks, %{atom() => [non_neg_integer()]})
     field(:own_cells, [Zkfol.Unfold.name()])
+    field(:relations, [Zkfol.Unfold.name()])
     field(:calls, [Zkfol.Unfold.Call.t()])
     field(:equations, [{Zkfol.Lang.Term.t(), Zkfol.Lang.Term.t()}])
     field(:primitives, [Zkfol.Unfold.Primitive.t()])
@@ -84,12 +85,16 @@ defmodule Zkfol.Unfold do
 
   @type program :: [{key(), [Clause.t()]}]
 
-  @typedoc "What unfolding leaves. `{:known, a, b}` is an equation the next pass may assume."
+  @typedoc """
+  What unfolding leaves. `{:known, a, b}` is an equation the next pass may assume, and
+  `{:handed, terms}` what a call hands to a relation whose numbers are naturals.
+  """
   @type item ::
           Call.t()
           | Primitive.t()
           | {:eq, Term.t(), Term.t()}
           | {:known, Term.t(), Term.t()}
+          | {:handed, [Term.t()]}
 
   @type env :: %{name() => Term.t()}
   @type ctx :: %{scope: %{atom() => Rel.t()}, key: key(), root?: boolean()}
@@ -134,9 +139,9 @@ defmodule Zkfol.Unfold do
 
       unfolded =
         for {head, body} <- clauses do
-          {parameters, env} = passed(head, handed)
-          env = Map.merge(env, Traversal.rows(head, handed))
-          clause(parameters, qualify_locals(parameters, body), env, ctx)
+          {parameters, equations} = passed(head, handed)
+          body = qualify_locals(parameters, equations ++ body)
+          clause(parameters, body, Traversal.rows(head, handed), ctx)
         end
 
       called = for %Clause{calls: calls} <- unfolded, %Call{member: member} <- calls, do: member
@@ -152,26 +157,26 @@ defmodule Zkfol.Unfold do
   end
 
   # What a parameter is handed decides what is left of it in the head. A constant leaves
-  # nothing. A passed relation leaves its fixed arguments. In both cases the name stands
-  # for what was handed.
-  @spec passed([Term.t()], [handed()]) :: {[Term.t()], env()}
+  # nothing. A passed relation leaves its fixed arguments. In both cases an equation holds what
+  # was handed to what the head has in that place, a name that it may have elsewhere too.
+  @spec passed([Term.t()], [handed()]) :: {[Term.t()], [Term.goal()]}
   defp passed(head, handed) do
     parts =
-      for pair <- Enum.zip(head, handed) do
-        case pair do
-          {{:var, v}, {:fixed, term}} ->
-            {[], %{{[], v} => term}}
+      for {{pattern, handed}, k} <- head |> Enum.zip(handed) |> Enum.with_index(1) do
+        case handed do
+          {:fixed, term} ->
+            {[], [{:eq, pattern, term}]}
 
-          {{:var, r}, {:relation, p, n}} ->
-            fixed = for i <- 1..n//1, do: {:var, :"#{r}.#{i}"}
-            {fixed, %{{[], r} => {:papply, p, fixed}}}
+          {:relation, p, n} ->
+            fixed = for i <- 1..n//1, do: {:var, :"#{k}.#{i}"}
+            {fixed, [{:eq, pattern, {:papply, p, fixed}}]}
 
-          {pattern, _other} ->
-            {[pattern], %{}}
+          _number_or_list ->
+            {[pattern], []}
         end
       end
 
-    {Enum.flat_map(parts, &elem(&1, 0)), Enum.reduce(parts, %{}, &Map.merge(elem(&1, 1), &2))}
+    {Enum.flat_map(parts, &elem(&1, 0)), Enum.flat_map(parts, &elem(&1, 1))}
   end
 
   # I unfold the body until a pass learns nothing new: numbers and array cells found in one
@@ -222,14 +227,15 @@ defmodule Zkfol.Unfold do
     {items, unfolded, replaced_by} = Enum.find_value(call_rules(), apply)
     {more, unfolded} = goals(replaced_by, unfolded, path, ctx)
     name = rel.name
+    handed = if Rel.compares?(rel), do: [], else: [{:handed, args}]
 
     # When what replaced the call still calls the relation, the call is made instead:
     # the caller would pay for the unfolded steps and for the member.
     if Enum.any?(more, &match?(%Call{member: {^name, _handed}, at: :pointer}, &1)) do
       {call, env, []} = member_call(rel, args, env, path, ctx)
-      {call, env, [name | called]}
+      {handed ++ call, env, [name | called]}
     else
-      {items ++ more, unfolded, [name | called]}
+      {handed ++ items ++ more, unfolded, [name | called]}
     end
   end
 

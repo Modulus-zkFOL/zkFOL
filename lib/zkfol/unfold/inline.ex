@@ -6,7 +6,8 @@ defmodule Zkfol.Unfold.Inline do
   ### Public API
 
   - `only_clause/5`: the rule for a call that only one clause can match.
-  - `rename/2`: apply a function to every variable of a term or goal.
+  - `rename/2`: apply a function to every variable of a term or goal, and write a reified
+    equation as its number.
   """
 
   alias Zkfol.Ast
@@ -18,7 +19,10 @@ defmodule Zkfol.Unfold.Inline do
 
   @typep clause :: {[Term.t()], [Term.goal()]}
 
-  @doc "I unfold a call when only one clause's head, equations and guards fit it."
+  @doc """
+  I unfold a call when only one clause's head, equations and guards fit it. Where none does the
+  call never holds, and `0 = 1` says so.
+  """
   @spec only_clause(Rel.t(), [Term.t()], Unfold.env(), [Unfold.step()], Unfold.ctx()) ::
           {[Unfold.item()], Unfold.env(), [Term.goal()]} | nil
   def only_clause(rel, args, env, path, ctx) do
@@ -28,14 +32,17 @@ defmodule Zkfol.Unfold.Inline do
           consistent?(goals, env, path, ctx),
           do: goals
 
-    with true <- length(path) <= @depth, [goals] <- fitting do
-      {[], env, goals}
-    else
-      _none_or_several -> nil
+    case fitting do
+      [] -> {[{:eq, 0, 1}], env, []}
+      [goals] when length(path) <= @depth -> {[], env, goals}
+      _several_or_too_deep -> nil
     end
   end
 
-  @doc "I apply `fun` to every variable of a term or goal."
+  @doc """
+  I apply `fun` to every variable of a term or goal. A reified equation becomes the number that
+  the solver has for it, 0 where the equation holds. A call has none, so I refuse one reified.
+  """
   @spec rename(term(), (Term.t() -> Term.t())) :: term()
   def rename({:var, _} = var, fun), do: fun.(var)
 
@@ -44,6 +51,11 @@ defmodule Zkfol.Unfold.Inline do
 
   def rename({:call, q, args}, fun), do: {:call, rename(q, fun), rename(args, fun)}
   def rename({:papply, p, args}, fun), do: {:papply, p, rename(args, fun)}
+  def rename({:reify, {:eq, a, b}}, fun), do: rename(Ast.arithmetize(Ast.eq(a, b)), fun)
+
+  def rename(reified = {:reify, _call}, _fun),
+    do: throw({:refused, {:unliftable_term, %{term: reified}}})
+
   def rename(terms, fun) when is_list(terms), do: Enum.map(terms, &rename(&1, fun))
   def rename(leaf, _fun), do: leaf
 
@@ -54,8 +66,9 @@ defmodule Zkfol.Unfold.Inline do
     bind_head(Enum.zip(rename(head, qualify), args), [], rename(body, qualify), path)
   end
 
-  # A head name is replaced by its argument in the body. Any other head pattern, and a
-  # head name that was already replaced, is equated with its argument.
+  # A head name is replaced by its argument in the body, in what is left of the head and in the
+  # equations of the places before it. Any other head pattern, and a head name that was already
+  # replaced, is equated with its argument.
   @spec bind_head([{Term.t(), Term.t()}], [Term.goal()], [Term.goal()], [Unfold.step()]) ::
           [Term.goal()]
   defp bind_head([], equations, body, _path), do: Enum.reverse(equations, body)
@@ -63,7 +76,7 @@ defmodule Zkfol.Unfold.Inline do
   defp bind_head([{{:var, v = {path, _name}}, arg} | rest], equations, body, path) do
     replace = &rename(&1, fn term -> if term == {:var, v}, do: arg, else: term end)
     rest = for {pattern, other} <- rest, do: {replace.(pattern), other}
-    bind_head(rest, equations, replace.(body), path)
+    bind_head(rest, replace.(equations), replace.(body), path)
   end
 
   defp bind_head([{pattern, arg} | rest], equations, body, path),

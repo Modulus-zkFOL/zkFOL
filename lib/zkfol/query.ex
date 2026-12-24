@@ -120,7 +120,8 @@ defmodule Zkfol.Query do
   defp advance(query = {program, source, continuation, taken}) do
     result =
       case continuation do
-        nil -> Al.invoke(program, source)
+        # Without a trace AL misses answers where a step compares a sum by `!=`.
+        nil -> Al.invoke(program, source, trace: [:domino])
         state -> state |> AL.next_solution() |> Al.result()
       end
 

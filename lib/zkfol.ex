@@ -61,6 +61,10 @@ defmodule Zkfol do
   @doc """
   I am the query door: the relation run as AL runs it at `arguments`, `:_` free, the
   query holding its first answer; a binding nothing derives refuses.
+
+  AL counts in integers, and it may leave a number of a clause's own open, as `m` in `7 = m * m`. So
+  an answer here is one that nothing speaks against, and `compile/2` decides: it takes natural
+  numbers alone, and names one that is left open.
   """
   @spec eval(Lang.Rel.t() | [Lang.Rel.t()] | Statement.t(), [Statement.datum() | :_], keyword()) ::
           {:ok, Query.t()} | {:error, Refusal.t()}
@@ -126,7 +130,7 @@ defmodule Zkfol do
     args = %Log.Args{statement: statement, entry: entry, opts: opts}
     define = Log.push({:define, name, pipeline, public, args})
 
-    outcome = Pipeline.run(pipeline, statement, basedon: define)
+    outcome = Pipeline.run(pipeline, statement, basedon: define, public: public)
     piped = Log.push({:piped, Pipeline.verdicts(pipeline, statement, outcome)}, define)
 
     settled =

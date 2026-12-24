@@ -12,6 +12,7 @@ defmodule Zkfol.Lang do
   A relation's own name refers to itself unless shadowed by a head parameter.
   A program knows a relation by its name alone, so two different ones of one name are refused,
   whatever modules they are from.
+  A module calls what it declares or imports, and calling a name that is both raises.
   """
 
   alias Zkfol.Lang.{Rel, Term}
@@ -51,6 +52,8 @@ defmodule Zkfol.Lang do
     entries = env.module |> Module.get_attribute(:lang_clauses) |> Enum.reverse()
 
     for {name, clauses} <- Enum.group_by(entries, &elem(&1, 0)) do
+      its_own!(name, Enum.map(entries, &elem(&1, 2)), env)
+
       quote do
         def unquote(name)() do
           %Rel{
@@ -75,6 +78,20 @@ defmodule Zkfol.Lang do
 
     quote do
       %Rel{name: unquote(name), arity: unquote(arity), clauses: unquote(clauses)}
+    end
+  end
+
+  # A call by a bare name goes to the relation that the module imports. One of the module's own
+  # would not be the one that is called, so its declaration raises, as Elixir does for a function.
+  defp its_own!(name, clauses, env) do
+    for {_kind, module} <- Macro.Env.lookup_import(env, {name, 0}),
+        Enum.any?(Macro.prewalker(clauses), &match?({:/, _, [{^name, _, _}, 0]}, &1)) do
+      raise(
+        ArgumentError,
+        "#{inspect(env.module)} declares a relation #{name} and calls #{inspect(module)}.#{name}, " <>
+          "which it imports; give yours another name, or leave the other out with " <>
+          "`import #{inspect(module)}, except: [#{name}: 0]`"
+      )
     end
   end
 

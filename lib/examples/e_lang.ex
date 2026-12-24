@@ -37,6 +37,19 @@ defmodule Examples.ELang do
     defrel whole(value, out), do: out = value
   end
 
+  defmodule Window do
+    @moduledoc "I have a relation of my own that the library has a name for too."
+    use Zkfol
+    import Zkfol.FOL, except: [between: 0]
+
+    defrel between(x, low, high) do
+      x >= low
+      x <= high
+    end
+
+    defrel open(height), do: between(height, 10, 20)
+  end
+
   defrel will(value, out, owner, _heir, height) do
     out = value
     Owner.may(owner, height)
@@ -112,5 +125,35 @@ defmodule Examples.ELang do
         do: assert({:error, {:relation_named_twice, _names}} = Program.reached(root, rels))
 
     [whole, handed]
+  end
+
+  @doc """
+  A module that declares a relation and imports another of its name does not call either by the
+  bare name, as Elixir has it for a function. The import can leave the name out. A name that the
+  module does not call may be both.
+  """
+  @spec a_name_declared_and_imported() :: String.t()
+  example a_name_declared_and_imported do
+    declared = fn line ->
+      module =
+        quote do
+          defmodule Both do
+            use Zkfol
+            defrel open(height), do: unquote(line)
+            defrel between(x, _low, high), do: x <= high
+          end
+        end
+
+      Code.eval_quoted(module, [], __ENV__)
+    end
+
+    calls = quote(do: between(height, 10, 20))
+    raised = assert_raise ArgumentError, fn -> declared.(calls) end
+    assert raised.message =~ "declares a relation between and calls Zkfol.FOL.between"
+    assert {{:module, _both, _code, _}, _variables} = declared.(quote(do: height <= 20))
+
+    assert {:ok, _derivation} = Al.derived(Window.open(), [15])
+    assert {:error, {:no_answer, _}} = Al.derived(Window.open(), [21])
+    raised.message
   end
 end

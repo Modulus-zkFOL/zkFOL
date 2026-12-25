@@ -149,7 +149,7 @@ defmodule Examples.EQuery do
   example an_answer_compiles do
     ran = Zkfol.eval!(EUser.fib(), [8, :_], []) |> Query.statement() |> Zkfol.compile()
 
-    assert %Zkfol.Prover.Report{claims: [], backend: "plonky3-" <> _pin} =
+    assert %Zkfol.Prover.Report{claims: [{"in", 1}], backend: "plonky3-" <> _pin} =
              Zkfol.Log.report(Zkfol.Log.snapshot(), ran)
 
     assert {:ok, %Zkfol.Statement{args: [8, 21]}} = Zkfol.Log.Run.stage(ran, 0)

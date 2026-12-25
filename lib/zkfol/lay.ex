@@ -7,6 +7,7 @@ defmodule Zkfol.Lay do
   - `of/2`: the placement computed once.
   - `witness/1`: my matrix as the laid interpretation.
   - `claims/2`: the cells the parameters an act opens hold, by row.
+  - `holds/1`: the claim that the rule holds, whatever an act opens.
   - `arrows/1`: one arrow per consumption between laid columns.
   - `addresses/1`: each address row beside the member holding it.
   - `regions/1`: the alloc's banks by name and absolute rows.
@@ -140,6 +141,13 @@ defmodule Zkfol.Lay do
        )}
     end
   end
+
+  @doc "I am the presence of the root where its fact stands, none where it was not derived."
+  @spec holds(t()) :: [Interpretation.claim()]
+  def holds(%__MODULE__{stands: []}), do: []
+
+  def holds(%__MODULE__{alloc: alloc, stands: [root | _beneath]}),
+    do: [{"in", Alloc.presence(alloc, root.member), root.column}]
 
   @doc "I am one arrow per consumption between laid columns, named by the address row if any."
   @spec arrows(t()) :: [

@@ -391,6 +391,48 @@ defmodule Examples.EUser do
     statement
   end
 
+  @doc """
+  Whatever an act opens, its statement claims that the rule holds: the presence of the root is 1
+  where its fact stands. That is the last step of a rule that calls itself once, and the first
+  column for any other. A list that is opened has a presence of its own, and the root's is claimed
+  beside it. The rest of the witness has to fit: with zeros in every other cell the rule fails.
+  """
+  @spec the_rule_is_claimed() :: [Statement.t()]
+  example the_rule_is_claimed do
+    list =
+      for x <- [2, 3],
+          claim <- [{"matrix_sum.a1", 2, x}, {"in", 5, x}, {"matrix_sum.a1", 3, x}],
+          do: claim
+
+    for {statement, public, cells, root} <- [
+          {indexed_cell(), [], [], {"in", 3, 1}},
+          {registers(8), [], [], {"in", 4, 8}},
+          {row_sums(), [1], list, {"in", 4, 1}}
+        ] do
+      {:ok, opened} = Statement.opened(statement, public)
+      {claims, witness} = {Statement.claims(opened), Statement.witness(opened)}
+      assert claims == cells ++ [root]
+
+      told =
+        for {_name, i, x} <- claims,
+            do: Ast.eq(Ast.at(i, :x, 0, x), Interpretation.at(witness, i, x))
+
+      assert {:eq, _presence, 1} = List.last(told)
+      stated = Ast.conj([Statement.pred(opened) | told])
+      assert Semantics.valid?(stated, witness)
+
+      claimed = MapSet.new(claims, fn {_name, i, x} -> {i, x} end)
+
+      alone =
+        for {row, i} <- Enum.with_index(Interpretation.rows(witness), 1) do
+          for {cell, x} <- Enum.with_index(row, 1), do: if({i, x} in claimed, do: cell, else: 0)
+        end
+
+      refute Semantics.valid?(Statement.pred(opened), Interpretation.new(alone))
+      opened
+    end
+  end
+
   @doc "A head spelling three cells and ending in an unread name meets the bank below them."
   @spec open_tail() :: Statement.t()
   example open_tail do

@@ -214,7 +214,8 @@ reached:
 
 =report.statement= and =report.proof= are bytes, and all a verifier
 needs.  The statement says what is proved, so take it from someone you
-trust and not from the prover.
+trust and not from the prover.  Its public values are those that =public:=
+names, and a 1 that says the rule holds.
 
 Without settings Plonky3 takes the Goldilocks field, no privacy, and 100
 bits of security by proven bounds, not conjectured ones.  Settings go
@@ -224,10 +225,13 @@ more, up to about 110 for this rule and less for long traces.  What a
 field or a level cannot carry is refused, never proved at less.
 
 A private proof keeps the numbers in the witness to itself.  Its
-statement is public: the rule, the public values and the length of the
-derivation.  The length can tell how many steps a recursion ran, how many
-different values a list holds, or which clause was used when only some of
-them recurse.  A spending condition like this one always has the same
+statement is public: the rule, the public values, the length of the
+derivation and the step at which the rule's own fact stands.  The length
+can tell how many steps a recursion ran, how many different values a list
+holds, or which clause was used when only some of them recurse.  A rule
+that calls itself once stands at its last step, so its statement says how
+many steps it ran.  Any other rule stands at the first, also one that only
+calls a recursion.  A spending condition like this one always has the same
 length, so its statement is the same whoever signs and at whatever
 height.  The hiding is the prover's own, and nobody outside the project
 has reviewed how it is used here yet.

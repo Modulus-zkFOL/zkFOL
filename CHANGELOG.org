@@ -26,6 +26,11 @@
   where ~config :zkfol, binius: true~ asks for it.
 - ~Zkfol.verify/2~ checks a field proof from its two byte strings and says
   what it establishes.
+- A proof says that its rule holds, whatever ~public:~ names. The presence of
+  the root relation is 1 where its fact stands, and every statement that
+  ~Zkfol.compile/2~ solves and proves claims it, as ~{"in", 1}~. Where nothing
+  of the root is public, or only a list that it declares, the statement has
+  new bytes by that: eight more for each row of its trace, and a few besides.
 - ~Zkfol.Uair.emit/5~ takes the shape of the constraints: ~:summed~, the
   one Zinc+ takes, or ~:split~, one constraint per conjunct with a selector
   per branch. A public value of a split statement opens that value alone.

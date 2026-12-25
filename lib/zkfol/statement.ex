@@ -47,13 +47,18 @@ defmodule Zkfol.Statement do
   def claims(%__MODULE__{stage: %Solved{claims: claims}}), do: claims
   def claims(%__MODULE__{}), do: []
 
-  @doc "I am the statement with the cells `public` opens claimed, refusing one already claimed."
+  @doc """
+  I am the statement with its claims: the cells that `public` opens, and the presence of the root,
+  which says that the rule holds. One that claims more than this presence already is refused.
+  """
   @spec opened(t(), [Zkfol.Lay.opening()]) :: {:ok, t()} | {:error, Refusal.t()}
-  def opened(%__MODULE__{stage: %Solved{claims: [_one | _rest] = claims}}, _public),
-    do: {:error, {:publicity_is_the_acts, %{claims: claims}}}
+  def opened(%__MODULE__{stage: %Solved{claims: [{name, _row, _x} | _rest] = claims}}, _public)
+      when name != "in",
+      do: {:error, {:publicity_is_the_acts, %{claims: claims}}}
 
   def opened(statement = %__MODULE__{stage: solved = %Solved{lay: lay}}, public) do
-    with {:ok, claims} <- Zkfol.Lay.claims(lay, public),
+    with {:ok, cells} <- Zkfol.Lay.claims(lay, public),
+         claims = Enum.uniq(cells ++ Zkfol.Lay.holds(lay)),
          do: {:ok, %{statement | stage: %{solved | claims: claims}}}
   end
 

@@ -76,7 +76,8 @@ defmodule Examples.EFieldProver do
   example sudoku do
     for prover <- FieldProver.built() do
       report = proved(ESudoku.solved(), args: ESudoku.act(), prover: prover)
-      assert {:ok, %Proven{public: []}} = Zkfol.verify(report.statement, report.proof)
+      assert {:ok, %Proven{public: public}} = Zkfol.verify(report.statement, report.proof)
+      assert Enum.map(public, &Enum.uniq/1) == [[1]]
       report
     end
   end

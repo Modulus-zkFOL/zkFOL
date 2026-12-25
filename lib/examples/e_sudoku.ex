@@ -196,7 +196,7 @@ defmodule Examples.ESudoku do
 
     assert Enum.take(Zkfol.stream(solved(), act()), 1) == [act()]
     assert %Prover.Report{} = report = Log.report(Log.snapshot(), ran)
-    assert report.claims == []
+    assert report.claims == [{"in", 1}]
     assert report.num_vars == 4
     report
   end

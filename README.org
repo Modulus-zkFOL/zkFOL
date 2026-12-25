@@ -45,12 +45,12 @@ the external audit now in progress.
 
 * Quick start
 
-You need Elixir 1.18 on Erlang/OTP 27 and a stable Rust toolchain.  With
-[[https://mise.jdx.dev/][mise]] and [[https://rustup.rs/][rustup]]:
+You need Elixir 1.18 on Erlang/OTP 27, [[https://rustup.rs/][rustup]] 1.28 or later and a C
+compiler.  On Ubuntu, with [[https://mise.jdx.dev/][mise]]:
 
 #+begin_src sh
+  sudo apt-get update && sudo apt-get install -y build-essential git
   mise use -g erlang@27 elixir@1.18
-  rustup default stable
 #+end_src
 
 Then build and test:
@@ -58,16 +58,18 @@ Then build and test:
 #+begin_src sh
   git clone https://github.com/Modulus-zkFOL/zkFOL-Plus.git
   cd zkFOL-Plus
+  find native -name rust-toolchain.toml -execdir rustup toolchain install \;
   mix deps.get
   mix test
 #+end_src
 
-The first build compiles the provers, which takes several minutes.  Each
-pins its own Rust release, and rustup fetches them.  Open an interactive
+Each prover pins its own Rust release, and the =find= line fetches them
+one after the other.  The first build compiles the provers, which takes
+several minutes.  It all takes about 7 GB of disk.  Open an interactive
 shell and try the examples below:
 
 #+begin_src sh
-  iex --sname plus -S mix
+  iex -S mix
 #+end_src
 
 * Examples
@@ -348,7 +350,8 @@ when built for the machine's own processor, as shown below.
 #+end_src
 
 The package keeps the name =zkfol= and its modules the prefix =Zkfol=.
-=use Zkfol= brings in the relations and the standard library.
+=use Zkfol= brings in the relations and the standard library.  The build
+needs the tools and the Rust releases of the [[#quick-start][quick start]].
 
 The solver reads its settings from your project, so put these in your
 =config/config.exs=:
@@ -359,8 +362,11 @@ The solver reads its settings from your project, so put these in your
     package_channels: [{:builtin, {:priv, "packages"}}],
     package_environment: [:elixir_process, :mapset, :interval, :constraints]
 
-  # The solver can serve its shell over a port.  Off, it opens none.
+  # The solver can serve its shell over a port, and start a node for shells
+  # that share its store, which opens two.  Off, it opens none.  A release
+  # needs the last line in config/runtime.exs.
   config :al, AL.MCP, enabled: false
+  System.put_env("AL_MNESIA_DISTRIBUTED", "false")
 #+end_src
 
 More settings there choose the provers over a field.  Take any or none
@@ -387,12 +393,14 @@ of them:
   them, apart from the benchmarks in =e_bench.ex=.
 - =src/=: views for [[https://gtoolkit.com][Glamorous Toolkit]] that show programs, proofs and
   costs live.  zkFOL's own README, linked in the credits below, explains
-  how to load them.
+  how to load them.  They work with the shell above, through a port that
+  =GtBridge.start_listener= opens.  It runs what it is sent, so let a
+  firewall keep it to your machine.
 - [[file:CHANGELOG.org][CHANGELOG.org]]: what zkFOL Plus adds, and what changed in each zkFOL
   release.
 
 If the shell or the tests refuse to start, delete the store in
-=.mnesiastore-<node>= (=.mnesiastore-test= for tests) and try again.
+=.mnesiastore-nonode@nohost= (=.mnesiastore-test= for tests) and try again.
 
 * Contributing and security
 

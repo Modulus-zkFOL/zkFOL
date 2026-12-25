@@ -125,7 +125,8 @@
 - An option that the prover does not take is raised before anything runs.
   It used to be dropped without a word.
 - Starting the library opens no port. The solver has an MCP server of its
-  own, and it is off. A project that uses the library turns it off in its own
+  own, and can start a node for shells that share its store. Both are off. A
+  project that uses the library turns them off as well, in its own
   settings, as the block in the README does.
 - A second Rust crate builds with the project, and
   ~config :zkfol, plonky3: false~ leaves it out.

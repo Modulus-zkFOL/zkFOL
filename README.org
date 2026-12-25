@@ -69,7 +69,7 @@ several minutes.  It all takes about 7 GB of disk.  Open an interactive
 shell and try the examples below:
 
 #+begin_src sh
-  iex --sname plus -S mix
+  iex -S mix
 #+end_src
 
 * Examples
@@ -362,8 +362,11 @@ The solver reads its settings from your project, so put these in your
     package_channels: [{:builtin, {:priv, "packages"}}],
     package_environment: [:elixir_process, :mapset, :interval, :constraints]
 
-  # The solver can serve its shell over a port.  Off, it opens none.
+  # The solver can serve its shell over a port, and start a node for shells
+  # that share its store, which opens two.  Off, it opens none.  A release
+  # needs the last line in config/runtime.exs.
   config :al, AL.MCP, enabled: false
+  System.put_env("AL_MNESIA_DISTRIBUTED", "false")
 #+end_src
 
 More settings there choose the provers over a field.  Take any or none
@@ -390,12 +393,14 @@ of them:
   them, apart from the benchmarks in =e_bench.ex=.
 - =src/=: views for [[https://gtoolkit.com][Glamorous Toolkit]] that show programs, proofs and
   costs live.  zkFOL's own README, linked in the credits below, explains
-  how to load them.
+  how to load them.  They work with the shell above, through a port that
+  =GtBridge.start_listener= opens.  It runs what it is sent, so let a
+  firewall keep it to your machine.
 - [[file:CHANGELOG.org][CHANGELOG.org]]: what zkFOL Plus adds, and what changed in each zkFOL
   release.
 
 If the shell or the tests refuse to start, delete the store in
-=.mnesiastore-<node>= (=.mnesiastore-test= for tests) and try again.
+=.mnesiastore-nonode@nohost= (=.mnesiastore-test= for tests) and try again.
 
 * Contributing and security
 
